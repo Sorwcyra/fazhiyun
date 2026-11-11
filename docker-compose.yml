@@ -1,0 +1,83 @@
+name: fzy
+
+# 本文件只负责「数据库与中间件」容器化：MySQL / Redis / Qdrant / MinIO。
+# 应用（后端 / Worker / 前端）不再容器化部署，统一本地手工启动：
+#   cd backend && uv run uvicorn app.main:app --reload --port 18000
+#   cd backend && uv run celery -A app.workers.celery_app.celery worker -l info -Q documents   # 可选
+#   cd frontend && npm run dev
+# 宿主机端口全部可用 .env 覆盖（本机实际：MySQL 3307 / Redis 6380 / Qdrant 6333 / MinIO 19000）。
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: fzy-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root123456}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-fazhiyun}
+      MYSQL_USER: ${MYSQL_USER:-fazhiyun}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-fazhiyun}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    ports:
+      # 宿主机端口可用 MYSQL_PORT 覆盖（默认 3306），避免与本机其他 MySQL 冲突
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-root123456}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: fzy-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: fzy-qdrant
+    restart: unless-stopped
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+      - "${QDRANT_GRPC_PORT:-6334}:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+  minio:
+    image: minio/minio:latest
+    container_name: fzy-minio
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  mysql_data:
+  redis_data:
+  qdrant_data:
+  minio_data:

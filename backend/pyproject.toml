@@ -1,0 +1,67 @@
+[project]
+name = "fazhiyun-backend"
+version = "0.1.0"
+description = "法智云——法律知识智能问答系统 后端服务"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "python-multipart>=0.0.9",
+    "sqlalchemy>=2.0.30",
+    "pymysql>=1.1.1",
+    "cryptography>=42.0.0",
+    "pydantic>=2.8.0",
+    "pydantic-settings>=2.4.0",
+    "python-jose[cryptography]>=3.3.0",
+    "passlib[bcrypt]>=1.7.4",
+    "bcrypt>=4.0.1",
+    "redis>=5.0.7",
+    "celery>=5.4.0",
+    "qdrant-client>=1.10.1",
+    "minio>=7.2.7",
+    "httpx>=0.27.0",
+    "pypdf>=4.3.0",
+    "beautifulsoup4>=4.12.3",
+    "lxml>=5.2.2",
+    # ---- LangChain 0.3 系列：精确锁定，优先保证「与 ragas 0.4.3 运行时兼容」 ----
+    # ⚠️ 不要升级到 1.x。实测 1.4.7 + langchain-classic 1.0.8 下 ragas 0.4.3 完全不可用：
+    #    ragas 顶层 import `langchain_community.chat_models.vertexai`，而 community 0.4.x
+    #    已删除该模块（VertexAI 拆成独立的 langchain-google-vertexai，路径也变了），
+    #    导致 `from ragas import evaluate` 直接 ModuleNotFoundError；
+    #    补装 langchain-google-vertexai 也修不好（ragas 找的是旧路径）。
+    #    1.x 会让 RAGAS 评估链路（faithfulness / context_precision / context_recall）整体失效。
+    # ⚠️ langchain-community 必须 <0.4：0.3.27 声明 langchain>=0.3.26,<1.0.0，与 1.x 硬冲突。
+    "langchain==0.3.30",
+    "langchain-core>=0.3.80,<0.4",
+    "langchain-community==0.3.27",
+    "langchain-openai==0.3.35",
+    "langchain-text-splitters==0.3.11",
+    "ragas==0.4.3",
+    "prometheus-client>=0.26.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.6.0",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+# B008：FastAPI 依赖注入的 Depends()/File()/Form() 默认值属框架标准写法，予以豁免
+ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]
+# 脚本内嵌的样本法律文本行天然较长（法条正文不做换行拆分）
+"scripts/*" = ["E501"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

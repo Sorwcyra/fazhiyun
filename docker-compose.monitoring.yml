@@ -1,0 +1,47 @@
+# 监控栈（可选）：Prometheus + Grafana。
+# 与主 compose 分离，避免把「基础设施」和「业务中间件」混在一起。
+#
+#   docker compose -f docker-compose.monitoring.yml up -d
+#   Prometheus  http://localhost:9090
+#   Grafana     http://localhost:3000（admin / admin）
+#
+# 前提：后端已在宿主机 18000 端口运行（uv run uvicorn ... --port 18000）。
+
+name: fzy-monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: fzy-prometheus
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: fzy-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  prometheus_data:
+  grafana_data:

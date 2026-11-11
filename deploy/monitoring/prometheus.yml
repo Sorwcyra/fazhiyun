@@ -1,0 +1,12 @@
+# Prometheus 抓取配置：目标为宿主机上手工启动的后端（18000）。
+# Windows / macOS 的 Docker Desktop 用 host.docker.internal 访问宿主机；
+# Linux 需在 compose 里加 extra_hosts: ["host.docker.internal:host-gateway"]。
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: fazhiyun
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:18000"]

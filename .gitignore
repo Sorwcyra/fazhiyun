@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+dist/
+.vite/
+
+# 环境与密钥（禁止提交）
+.env
+.env.local
+*.key
+
+# 运行时产物
+output/
+logs/
+data/
+*.log
+.tmp*
+
+# IDE
+.idea/
+.vscode/
+.DS_Store
+
+# 调试残留（SSE 原始输出等临时文本，勿提交）
+backend/sse*.txt
+
+# WorkBuddy 项目数据（含工作记忆，不入库）
+.workbuddy-ai/
