@@ -69,7 +69,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Activity, Blocks, Cpu, FileUp, Library, LogOut, MessagesSquare, Scale } from 'lucide-vue-next'
+import { Activity, Blocks, Cpu, FileUp, Library, LogOut, MessagesSquare, Scale, Users } from 'lucide-vue-next'
 import { auth } from './store'
 
 const route = useRoute()
@@ -85,6 +85,7 @@ const navItems = computed(() => {
     { to: '/documents', label: '文档导入', icon: FileUp },
   ]
   if (isAdmin.value) {
+    base.push({ to: '/users', label: '用户管理', icon: Users })
     base.push({ to: '/models', label: '模型配置', icon: Cpu })
     base.push({ to: '/dashboard', label: '运行看板', icon: Activity })
   }
@@ -96,6 +97,7 @@ const TITLES = {
   '/kb': '知识库管理',
   '/chunks': '知识块编辑',
   '/documents': '文档导入',
+  '/users': '用户管理',
   '/models': '模型配置',
   '/dashboard': '运行看板',
 }

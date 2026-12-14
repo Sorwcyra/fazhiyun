@@ -20,6 +20,7 @@ const routes = [
   { path: '/kb', component: KnowledgeBases },
   { path: '/chunks', component: Chunks },
   { path: '/documents', component: Documents },
+  { path: '/users', component: () => import('./views/Users.vue'), meta: { admin: true } },
   { path: '/models', component: ModelConfigs, meta: { admin: true } },
   { path: '/dashboard', component: Dashboard, meta: { admin: true } },
 ]

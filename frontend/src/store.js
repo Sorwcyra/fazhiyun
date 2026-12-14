@@ -45,6 +45,9 @@ http.interceptors.response.use(
 export const api = {
   register: data => http.post('/auth/register', data).then(r => r.data),
   login: (username, password) => http.post('/auth/login', { username, password }).then((r) => r.data),
+  users: params => http.get('/auth/users', { params }).then(r => r.data),
+  addUser: data => http.post('/auth/users', data).then(r => r.data),
+  changeUser: (id, data) => http.patch('/auth/users/' + id, data).then(r => r.data),
   me: () => http.get('/auth/me').then((r) => r.data),
 
   listKbs: () => http.get('/knowledge-bases').then((r) => r.data),
