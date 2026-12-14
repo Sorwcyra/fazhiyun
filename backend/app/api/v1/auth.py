@@ -29,7 +29,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenOut:
         raise unauthorized("用户名或密码错误")
     if user.status != "active":
         raise unauthorized("账号已停用")
-    token = create_access_token(user.id, user.role)
+    token = create_access_token(user)
     return TokenOut(access_token=token, user=UserOut.model_validate(user))
 
 
@@ -82,13 +82,14 @@ def add_account(db: Session, payload: Registration, role: str, actor: str | None
     except IntegrityError:
         db.rollback()
         raise conflict("账号创建失败，请检查用户名是否重复") from None
+    db.refresh(user)
     return user
 
 
 @router.post("/register", response_model=TokenOut, status_code=201)
 def register(payload: Registration, db: Session = Depends(get_db)):
     user = add_account(db, payload, Role.USER)
-    return TokenOut(access_token=create_access_token(user.id, user.role), user=UserOut.model_validate(user))
+    return TokenOut(access_token=create_access_token(user), user=UserOut.model_validate(user))
 
 
 @router.post("/users", response_model=UserOut, status_code=201)

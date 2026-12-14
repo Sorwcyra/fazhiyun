@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 from datetime import UTC, datetime, timedelta
 
 import bcrypt
@@ -28,11 +29,14 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 
 # ---------------- JWT ----------------
-def create_access_token(subject: str, role: str, expires_minutes: int | None = None) -> str:
-    expire = datetime.now(UTC) + timedelta(
-        minutes=expires_minutes or settings.access_token_expire_minutes
-    )
-    payload = {"sub": subject, "role": role, "exp": expire, "iat": datetime.now(UTC)}
+def session_stamp(user) -> str:
+    value = f"{user.id}:{user.role}:{user.updated_at}:{user.password_hash}".encode()
+    return hmac.new(settings.secret_key.encode(), value, hashlib.sha256).hexdigest()
+
+
+def create_access_token(user, expires_minutes: int | None = None) -> str:
+    expire = datetime.now(UTC) + timedelta(minutes=expires_minutes or settings.access_token_expire_minutes)
+    payload = {"sub": user.id, "role": user.role, "stamp": session_stamp(user), "exp": expire, "iat": datetime.now(UTC)}
     return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
 
 

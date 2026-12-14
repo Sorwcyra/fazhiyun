@@ -6,7 +6,7 @@ from fastapi import Depends, Header, Request
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token, session_stamp
 from app.models import KnowledgeBase, User
 from app.utils.enums import Role
 from app.utils.errors import forbidden, not_found, unauthorized
@@ -28,6 +28,8 @@ def get_current_user(
     user = db.get(User, payload["sub"])
     if not user or user.status != "active":
         raise unauthorized("账号不存在或已停用")
+    if payload.get("stamp") != session_stamp(user):
+        raise unauthorized("账号信息已变更，请重新登录")
     return user
 
 
