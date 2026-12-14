@@ -13,6 +13,8 @@
 
 ---
 
+[五类法规原始快照](corpus/README.md) · [现场演示与调试](法智云现场演示与调试.md) · [双机部署](deploy/centos/README.md)
+
 ## 1. 技术栈
 
 | 层 | 技术 |
@@ -211,19 +213,20 @@ ollama create fzy-law-q4 -f Modelfile
 
 ## 5. 向量化与重排服务
 
-BGE 模型以 **OpenAI 兼容协议**接入，任意兼容服务均可（vLLM / Infinity / Xinference / Ollama）：
+嵌入和重排均调用硅基流动。请在本机 .env 中配置 EMBEDDING_API_KEY 和 RERANKER_API_KEY。入库正文、查询和重排候选会传给云端，Qdrant 仍在虚拟机。
 
 ```bash
-# 示例：本地起一个 BGE 向量 + 重排服务（任选其一）
+QDRANT_COLLECTION=fazhiyun_bge_large_zh_v15_sf
+QDRANT_VECTOR_SIZE=1024
 # .env 中配置：
-EMBEDDING_BASE_URL=http://localhost:8080/v1
+EMBEDDING_BASE_URL=https://api.siliconflow.cn/v1
 EMBEDDING_MODEL=BAAI/bge-large-zh-v1.5
 EMBEDDING_DIM=1024
-RERANKER_BASE_URL=http://localhost:8080/v1
+RERANKER_BASE_URL=https://api.siliconflow.cn/v1
 RERANKER_MODEL=BAAI/bge-reranker-v2-m3
 ```
 
-> 开发联调若暂无向量服务：将 `EMBEDDING_PROVIDER` 设为 `hash`（确定性哈希向量兜底，**仅供联调，不用于生产**）。
+> 更换嵌入模型需要重新编码整个集合。云端重排失败会记录警告并使用融合顺序，不会调用本地重排模型。
 
 ## 6. 核心接口
 
@@ -248,6 +251,7 @@ RERANKER_MODEL=BAAI/bge-reranker-v2-m3
 ### SSE 事件协议
 
 ```
+event: memory      data: {"status":"loaded","learned":N,"matched":M,"degraded":false}
 event: retrieval   data: {"candidates": N, "passed": M, "items": [...]}
 event: citation    data: {"citations": [{"index":1,"doc_title":"…","article_no":"第一条",…}]}
 event: message     data: {"delta": "增量文本"}
@@ -307,54 +311,26 @@ uv run python scripts/import_modelscope.py --local ... --kb X --dry-run
 
 **已处理的数据坑**：少数行把 `title` 写成 `text`；`contents` 常自带条号前缀（直接拼接会重复）。
 
-**实测检索效果**（接入 SiliconFlow `bge-m3` + `bge-reranker-v2-m3` 后，9 月 16 日实测）：
+### 7.2 五类法规离线快照
 
-- 问「申请商标注册可以自行办理吗？」→ 命中 **商标法第十八条**，答「可以自行办理；外国人应当委托代理机构」
-- 问「长江保护法对生态保护有什么要求？」→ 命中 **长江保护法第七十五条**，并正确区分了乡村振兴促进法、青藏高原生态保护法
-- 问「未成年人父母不得实施哪些行为？」→ 语料无直接反面列举时**明确说明并只从正面义务作答**，未编造
-- 同一问题两次提问的引用不再串号（引用按条号确定性映射，见 `法智云_引用溯源修复验证报告.md`）
+仓库内 [corpus](corpus/README.md) 保存五类 Parquet 原始文件，包含地方法规。固定版本 11be732f 共 703,272 行，上游标注 CC0 1.0。原始记录含修订版本、重复行和未生效条文，不能把原始行数解读为现行有效法条总数。数据范围截至该版本，实际使用时请核对发布机关的现行文本。
 
-### 7.2 完整版（HuggingFace · senry5433/china-effective-laws-regulations，CC0 公共领域）
+| 问答库 | 文档数 | 筛选后记录数 | 检索 |
+|---|---:|---:|---|
+| 全国法律法规与司法解释 · 2026-08 快照 | 1,285 | 57,242 | 法名与条号、MySQL ngram、BM25、重排 |
+| 地方性法规 · 2026-08 快照 | 15,036 | 628,970 | 独立检索，建议写明省市和法规名 |
 
-「全国现行法律法规合集」——**现行有效的法律 / 行政法规 / 司法解释 / 监察法规 / 地方法规全文**。
-parquet 格式，一行 = 一部法律的一条条文（天然就是一知识块），字段与引用溯源机制直接对齐
-（`article_no_cn` → 条号，`chapter` → 章，`status` → 现行有效）。
+上表为固定输入的转换规模。先校验文件，再从 backend 运行导入脚本。首次导入前启动数据库、MinIO、Redis 和后端完成初始化。导入脚本不调用付费嵌入 API。
 
-| 类别 | 条文数 | 法律数 |
-|---|---|---|
-| 法律 | 37250 | 342 |
-| 行政法规 | 23309 | 587 |
-| 司法解释 | 9071 | 362 |
-| 监察法规 | 347 | 2 |
-| 地方法规 | — | （85 MB，二期可选） |
-
-```bash
+```powershell
+python corpus/verify.py
 cd backend
-uv run python scripts/import_hf_laws.py --list                       # 看本地已有各类规模
-uv run python scripts/import_hf_laws.py --category 法律 --limit 20    # 先小批验证
-uv run python scripts/import_hf_laws.py --category 法律               # 全量导入（一部法律一文档）
+uv run --with pyarrow python -m scripts.import_snapshot
+uv run --with pyarrow python -m scripts.import_snapshot --apply --group national
+uv run --with pyarrow python -m scripts.import_snapshot --apply --group local
 ```
 
-**导入时自动处理的数据坑**（实测，法律类 37250 行里约 30% 受影响）：该数据集把同一部法律的
-**多个修订版拼在一起**——同一（法律名, 条号）会出现多行，其中 4862 行完全重复、6432 行是不同修订版的
-冲突文本（如专利法第七十一条，2008 版讲"泄露国家秘密"、2020 版讲"侵权赔偿"）。导入器按
-`filename_date` 取**最新修订版**（`sort_values + drop_duplicates`），这才是"现行有效"的含义，
-同时保证同一条号只对应一个知识块——否则引用溯源会拿不准。
-
-**当前入库结果**（知识库「全国现行有效法律」`kb_f01657bcaa8a470badbc`）：
-
-| 类别 | 文档数 | 条文件数 | 去重情况 |
-|---|---|---|---|
-| 法律 | 342 | 25956 | 37250 → 25956（剔重 11294） |
-| 行政法规 | 587 | 23174 | 23309 → 23174（剔重 135） |
-| 司法解释 | 362 | 9047 | 9071 → 9047（剔重 24） |
-| 监察法规 | 2 | 347 | 347 → 347 |
-| **合计** | **1293** | **58648 块** | 导入耗时约 29 分钟，0 失败 |
-
-地方法规（15,040 部 / 628,976 条 / 83.4M 字）**暂不导入**（2026-10-19 决定）：按当前速率约需 5 小时、
-向量占约 2.6 GB，且其体量是国家法律的 24 倍，混在同一库里会稀释国家法律的检索精度。
-数据已下载在 `backend/data/datasets/hf/地方法规.parquet`，需要时单独建库即可：
-`uv run python scripts/import_hf_laws.py --category 地方法规 --kb "地方性法规"`。
+导入器按类别、标题与辖区分组，在来源标为有效的文档中取最新文件日期，同日使用文档 ID 确定顺序。排除项目废止清单，保留同一文档不同正文，完全相同的条号和正文只写一次。来源可能存在错误和缺漏。脚本按批写入 Markdown 和条文，重跑跳过已提交的文档，逐文档核对活跃条数后共享。运行时不要并发启动同一组导入。快照库不需要对所有条文建立 Qdrant 向量，不要用通用的全库重建向量按钮代替本脚本。
 
 ### 7.3 为什么不用 IMA 知识库分享页
 
@@ -372,7 +348,7 @@ uv run ruff check app tests scripts   # 静态检查
 
 ## 9. 问答缓存（Redis）
 
-同一知识库 + 同一问题的重复提问直接复用答案，延迟从**几十秒降到毫秒级**（实测 22.0s → 9ms，提速约 500 倍）。
+可共享的单轮问答按知识库、模型、问题与检索参数缓存。包含历史或个人记忆时跳过共享缓存的读写。
 
 ```bash
 cd backend
@@ -405,17 +381,6 @@ uv run python scripts/ragas_score.py                          # 步骤 2：打�
 ```
 
 产物：`data/eval/rag_outputs.jsonl`（原始问答与上下文）、`ragas_scores.json`（指标）、`ragas_detail.csv`（逐题明细）。
-
-### 评测结果（2026-10-18，裁判模型 agnes-3.0-flash）
-
-| 指标 | 得分 | 含义 |
-|---|---|---|
-| context_recall | 1.000 | 标准答案所需信息全部被检索到 |
-| context_precision | 1.000 | 检索结果信噪比，几乎无噪声 |
-| faithfulness | 0.930 | 答案忠于检索上下文（防编造） |
-| answer_relevancy | 0.930 | 答案切题、不跑题（LLM 裁判近似口径） |
-
-生成阶段 12/12 命中期望条文号。详细归因分析见 `法智云_RAGAS质量评测报告.md`。
 
 **两个评测口径上的坑（都已在脚本里处理，跑评测前务必了解）**：
 
@@ -487,13 +452,35 @@ uv run python scripts/loadtest.py --target chat -c 5 -n 20 \
     --token <JWT> --session-id <ses_xxx>
 ```
 
-本机实测（Windows / Ryzen / 单进程 / 线程池 200）：
+## 常用法律全文库
 
-| 场景 | 并发 | 请求 | QPS | P50 | P95 | P99 |
-|---|---|---|---|---|---|---|
-| `/healthz` | 50 | 2000 | 180 | 160 ms | 914 ms | 1737 ms |
+在问答页选择「常用法律全文 · 民事劳动与网络权益」。原有节选库保留。
+数据来自 [senry5433/china-effective-laws-regulations](https://huggingface.co/datasets/senry5433/china-effective-laws-regulations) 的法律分区，每部法律按数据集版本日期整部选取，日期记录在标题路径。此快照未逐部与官方最新修订文本核对。
 
-> 真实瓶颈在 LLM 生成（单次回答 30~90 秒），HTTP 层的 QPS 只是排除框架开销的参考值。
-> 压测脚本必须用 `Semaphore` 卡并发——第一版直接 `gather` 了 2000 个协程，
-> 测出来的全是连接池排队时间（P50 飙到 117 秒），这个坑已修。
+在 backend 下运行（需安装 pyarrow，连接项目 MySQL、Qdrant、MinIO 和嵌入服务）。
 
+- python scripts/import_full_laws.py 仅准备并检查条号，首次运行可能下载数据。
+- python scripts/import_full_laws.py --apply 导入并核验，跳过同名已索引文档。
+- python scripts/import_full_laws.py --verify 对照源数据检查条文、向量记录、序号和 ID。
+
+当前快照含 13 部法律、2423 条正文。旧脚本缓存位于 backend/data/datasets/hf/法律.parquet。仓库中的离线原件位于 corpus/法律.parquet。上游版本变化时需先审核清单和条数，脚本不会自动覆盖已索引版本。
+
+精确查询如「《民法典》第577条」直接按文档标题和条号查找，唯一匹配时跳过向量召回与重排。普通问题通过 MySQL 全文初筛、候选池 BM25 和向量排名融合召回，再经重排筛选。超过 320 字的法律条文按句末优先切分，相邻子块重叠 32 字；命中后按同库、同文档、同条号和序号恢复原文。旧库可直接查询，重新索引后才使用新切块策略。
+
+## 两级权限与个人记忆
+
+仅保留普通用户 user 与系统管理员 sys_admin。普通用户管理自己的知识库，可查询共享库。管理员可管理全部知识库。旧 kb_admin 和 auditor 登录后按普通用户授权，数据库原值保留。聊天会话和个人记忆始终绑定登录账号。
+
+本机开发时，在根目录 .env 中设置 OPENVIKING_URL=http://127.0.0.1:1933 和 OPENVIKING_API_KEY（用随机生成的 64 位十六进制字符串）。运行 docker compose --profile memory up -d openviking，等待健康检查通过后重启后端。后端在同一 Compose 网络中运行时地址用 http://openviking:1933。使用独立实例和 trusted 认证，密钥仅供后端和 OpenViking 使用，勿暴露给浏览器。更换密钥需重建容器。数据保存在 fzy-memory 卷中。
+
+聊天页「个人记忆」允许主动保存最多 800 字的背景和偏好。启用后，后端按账号读取个人文件，在法条检索命中后将其作为背景提供给所选模型。手动记忆长期保留，自动记忆需单独开启。关闭开关仅影响新请求，清空个人文件不删除历史对话。含历史或记忆的请求跳过共享问答缓存。未配置或读取失败时保留原问答流程。
+
+
+### 自动记忆、按需召回与遗忘
+
+在「个人记忆」中勾选「自动记忆」，按账号持久保存开关。可以用「我在重庆，我是劳动者，我希望先说结论，工资拖欠怎么办？」试用，再新建会话问「老板一直拖欠薪水怎么办」。问答区会显示本次更新、召回的条目数量。
+
+- 学习发生在本轮提问落库后、生成回答前，即使生成中断也可能已经更新。只从新提问的前 1600 字中匹配明确自述，跳过重新生成、历史消息和助手回答。采用城市、身份、回答风格白名单及常见假设和代问过滤，覆盖范围见 backend/app/services/auto_memory.py。可能漏识别或误判，请在个人记忆中核对。
+- OpenViking 在各账号目录分开保存手动档案和自动条目。自动档案只保存规范值与到期时间。风格偏好直接用于回答，身份和地区通过 BGE 对问题和条目主题文本实时编码，按余弦相似度最多召回两条。默认使用本机 http://127.0.0.1:11434/v1 的 BAAI/bge-small-zh-v1.5。可通过 MEMORY_EMBEDDING_URL 和 MEMORY_EMBEDDING_MODEL 调整。配置远端地址会向该服务发送问题和候选主题，建议使用可信内网。向量服务失败时仅保留手动档案和风格偏好。
+- 同类自述更新时覆盖并重新计时。地区和身份保存 30 天，偏好保存 90 天，召回不续期。过期即停止使用，下次访问自动档案时写回清理结果，无后台定时擦除。逐条「遗忘」立即移除该项，重新自述可再次学习。「清空全部」也会关闭自动记忆。历史会话独立保留，需要完全脱离旧上下文时请新建会话。
+- 关闭「使用记忆」会跳过当次长期记忆读写。关闭「自动记忆」暂停自动学习和召回，手动档案仍可使用。自动档案写入使用进程内锁，多进程并发更新同一账号时可能互相覆盖。
