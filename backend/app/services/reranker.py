@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from app.core.config import settings
 from app.services.http_client import get_client
 from app.services.retriever import Candidate
@@ -21,7 +23,10 @@ class RerankerClient:
             return candidates[:top_n]
         try:
             scores = self._remote_rerank(query, [c.content for c in candidates])
-        except Exception:  # noqa: BLE001 —— 重排失败降级为混合召回序
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).warning(
+                "重排失败，使用混合召回顺序：%s (%s)", settings.reranker_model, type(exc).__name__
+            )
             return candidates[:top_n]
 
         for idx, score in scores.items():
@@ -67,6 +72,8 @@ class RerankerClient:
             score = item.get("relevance_score", item.get("score"))
             if idx is not None and score is not None:
                 out[int(idx)] = float(score)
+        if set(out) != set(range(len(documents))):
+            raise ValueError("重排结果未覆盖全部候选文档")
         return out
 
 

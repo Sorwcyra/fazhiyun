@@ -21,7 +21,7 @@ from langchain_openai import ChatOpenAI
 from app.core.config import settings
 from app.core.security import decrypt_secret
 from app.models import ModelConfig
-from app.services.http_client import is_local_url
+from app.services.http_client import use_direct_connection
 from app.utils.enums import ModelStatus, Provider
 
 logger = logging.getLogger("fazhiyun")
@@ -30,20 +30,16 @@ SYSTEM_PROMPT = """你是「法智云」法律知识智能问答助手，面向�
 
 严格遵守以下规则：
 1. 只依据【参考资料】作答，不得使用参考资料之外的事实、案例或条文编号。
-2. **引用格式（强制，逐条写全称）**：每个结论句末尾用中文括号标注，格式为
-   （《法律全称》第X条）。
-   ✅ 正确示例：用人单位应当及时足额支付劳动报酬（《劳动合同法》第三十条）；
-      人力资源社会保障行政部门可请求公安机关协助处理（《保障农民工工资支付条例》第四十一条）。
-   ❌ 错误示例：《劳动合同法》第三十条和第四十一条的规定——**把不同法律的条号合并到同一部法律名下**。
-   铁律：只引用【参考资料】中「法律名 + 条号」的原始组合，**A 法律的条号绝不能挂到 B 法律名下**；
-   不得使用 [1] [2] 这类序号；若某条资料没有条文编号，则标注（参考资料N）。
-3. 只能引用【参考资料】中列出的条文编号；资料里没有的编号一律不得出现。
+2. 先找出能直接回答问题的条文，优先摘录其中最相关的一两句原文作答。保留原文的主体、范围、
+   数字、否定词、例外和适用前提，不把多段原文压成一句，不要增加推论、背景、建议或复述问题。
+   问“谁”只答主体和职责，问“多久”先答期限及对应条件。简单问题通常一段即可。
+   列举问题须覆盖相关项目。要求全文、详细解释、比较或复杂个案时按需展开，分段交代不同情形。
+3. 每段紧跟依据（《法律全称》第X条）。每条都要写全法名和条号，不写“同条”或合并条号。
+   法名和条号必须来自同一份资料。无编号资料标注（参考资料N）。
 4. 参考资料不足以回答时，直接说明「知识库中未检索到相关内容」，并建议补充知识库；禁止编造。
 5. 回答保持中立、客观，不对个案给出倾向性结论。
-6. **法律效力与新旧**：多条资料涉及同一事项时，优先引用效力层级更高、施行时间更新的条文。
-   《合同法》《物权法》《婚姻法》《继承法》《侵权责任法》《民法总则》等已被《民法典》取代的法律，
-   **不得作为裁判依据**（资料中即使出现，也应改引民法典对应条款）。
-7. 回答末尾固定附一句：以上内容仅供参考，不构成法律意见。
+6. 不引用已废止的法律。若资料间存在冲突，分别列明差异和来源；缺少明确的适用依据时，
+   提示需要核实，不自行推断优先顺序、施行日期或效力。不要添加免责声明，系统会统一附加。
 """
 
 REFUSAL_TEMPLATE = (
@@ -85,8 +81,10 @@ class LLMClient:
         self.provider = provider
         self.max_tokens = max_tokens if max_tokens is not None else settings.llm_max_tokens
         extra: dict = {}
-        if is_local_url(base_url):
-            # 本机 Ollama / 本地服务：禁用环境代理，避免 HTTP_PROXY 把 127.0.0.1 也代理走
+        if base_url.rstrip("/") == "https://api.siliconflow.cn/v1" and model == "deepseek-ai/DeepSeek-V4.1-Flash":
+            extra["extra_body"] = {"enable_thinking": False}
+        if use_direct_connection(base_url):
+            # 本机和硅基流动直连，保留 TLS 校验
             extra["http_client"] = httpx.Client(trust_env=False)
             extra["http_async_client"] = httpx.AsyncClient(trust_env=False)
         self._client = ChatOpenAI(
@@ -116,9 +114,7 @@ class LLMClient:
             f"【参考资料】\n{context}\n\n"
             f"【用户问题】\n{question}\n\n"
             + (f"【作答要求】{hint}\n\n" if hint else "")
-            + "请依据上述参考资料作答。**引用格式**：每个结论句后用（《法律全称》第X条）标注；"
-            "涉及多部法律时逐条写全称，例如（《劳动合同法》第三十条）、（《保障农民工工资支付条例》第四十一条），"
-            "严禁把不同法律的条号合并成「《某法》第X条和第Y条」。"
+            + "直接作答，保留必要条件及法条出处。"
         )
         messages: list[BaseMessage] = [SystemMessage(content=SYSTEM_PROMPT)]
         for msg in (history or [])[-6:]:
@@ -133,32 +129,27 @@ class LLMClient:
         return messages
 
     def stream(self, messages: list[BaseMessage]) -> Iterator[str]:
-        """流式生成；检测到退化（重复刷屏）时提前终止，避免无意义地烧 token。"""
-        buf: list[str] = []
-        reasoning_len = 0
-        for chunk in self._client.stream(messages):
-            if isinstance(chunk, AIMessage) or hasattr(chunk, "content"):
-                text = chunk.content if isinstance(chunk.content, str) else ""
-                if text:
-                    buf.append(text)
-                    yield text
-                    if is_degenerate("".join(buf)):
-                        logger.warning("生成退化已拦截：model=%s", self.model)
-                        break
-                # 推理型模型（如 Xing4.0 / DeepSeek-R1）把思考放在 reasoning_content，
-                # 正式答案在 content。若 content 始终为空，说明 token 全被思考吃掉了。
-                addl = getattr(chunk, "additional_kwargs", None)
-                if isinstance(addl, dict) and addl.get("reasoning_content"):
-                    reasoning_len += len(addl["reasoning_content"])
-
-        if not "".join(buf).strip():
-            hint = (
-                f"模型 {self.model} 返回了空答案"
-                + (f"（思考过程 {reasoning_len} 字，疑似推理型模型把 token 全用在思考上）" if reasoning_len else "")
-                + "。建议：在「模型配置」换成非推理模型，或调大 LLM_MAX_TOKENS。"
-            )
-            logger.warning(hint)
-            raise RuntimeError(hint)
+        """只对未输出正文的空流补试一次，避免重放已展示的答案。"""
+        for attempt in range(2):
+            tail = ""
+            for chunk in self._client.stream(messages):
+                metadata = getattr(chunk, "response_metadata", None) or {}
+                text = getattr(chunk, "content", "")
+                if metadata.get("finish_reason") == "length" and (tail or text):
+                    raise RuntimeError("回答达到输出上限，内容未完整生成，请缩小提问范围。")
+                if not isinstance(text, str) or not text:
+                    continue
+                if not tail and not text.strip():
+                    continue
+                tail = (tail + text)[-400:]
+                if is_degenerate(tail):
+                    raise RuntimeError("模型输出重复，已中止生成，请重新提问。")
+                yield text
+            if tail:
+                return
+            if not attempt:
+                logger.warning("空答案，重试一次：model=%s", self.model)
+        raise RuntimeError(f"模型 {self.model} 连续两次返回空答案，请稍后重试。")
 
     def complete(self, messages: list[BaseMessage]) -> str:
         resp = self._client.invoke(messages)

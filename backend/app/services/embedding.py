@@ -59,7 +59,10 @@ class EmbeddingClient:
         data = resp.json()
         # 兼容 OpenAI 响应结构
         items = sorted(data.get("data", []), key=lambda x: x.get("index", 0))
-        return [item["embedding"] for item in items]
+        vectors = [item["embedding"] for item in items]
+        if len(vectors) != len(texts) or any(len(v) != self.dim for v in vectors):
+            raise ValueError(f"嵌入返回数量或维度异常，预期 {len(texts)} 个 {self.dim} 维向量")
+        return vectors
 
     # ---------------- 本地兜底 ----------------
     def _hash_embed(self, text: str) -> list[float]:
