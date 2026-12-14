@@ -196,6 +196,40 @@
         <div v-if="error" class="mb-2 flex items-center gap-2 rounded-md border border-destructive/20 bg-destructive-soft px-3 py-1.5 text-[12px] text-destructive">
           <AlertCircle class="h-3.5 w-3.5 shrink-0" /> {{ error }}
         </div>
+        <div class="mb-2 flex flex-wrap items-center gap-3 text-xs">
+          <button class="text-primary" :disabled="memoryBusy || streaming" @click="openMemory">个人记忆</button>
+          <label class="flex items-center gap-1">
+            <input v-model="useMemory" type="checkbox" :disabled="streaming" /> 使用记忆
+          </label>
+          <span role="status" class="text-muted-foreground">{{ memoryStatus }}</span>
+        </div>
+        <div v-if="editingMemory" class="mb-3 max-h-[40vh] space-y-2 overflow-y-auto text-xs">
+          <p>跨会话保存。启用时会随问题发给所选模型，请勿填写证件号等敏感信息。关闭后，当前会话仍保留历史消息。</p>
+          <label class="flex items-center gap-2 font-medium">
+            <input type="checkbox" :checked="automatic" :disabled="memoryBusy || streaming"
+              @change="changeAuto()" /> 自动记忆
+          </label>
+          <p class="text-muted-foreground">从新提问中识别地区、身份（30 天）和回答偏好（90 天）。关闭后暂停学习和召回，已存条目仍可删除。</p>
+          <div v-for="item in learnedItems" :key="item.key" class="flex items-center gap-2 rounded bg-muted p-2">
+            <span class="flex-1">{{ item.text }}</span>
+            <span>{{ new Date(item.expires * 1000).toLocaleDateString() }} 到期</span>
+            <button class="text-destructive" :disabled="memoryBusy || streaming" @click="changeAuto(item.key)">遗忘</button>
+          </div>
+          <p class="font-medium">手动记忆 · 长期保留</p>
+          <textarea v-model="draft" class="input w-full" rows="3" maxlength="800" aria-label="个人记忆"
+            placeholder="例如：我在重庆，常以劳动者身份咨询。请先说结论，再列所需材料。" />
+          <div class="flex items-center gap-4">
+            <button class="text-primary" :disabled="memoryBusy || streaming || !draft.trim()" @click="updateMemory(false)">保存</button>
+            <button class="text-destructive" :disabled="memoryBusy || streaming" @click="updateMemory(true)">清空全部</button>
+            <button :disabled="memoryBusy" @click="editingMemory = false; draft = ''">关闭</button>
+          </div>
+        </div>
+        <div v-if="chatModels.length" class="mb-2">
+          <select v-model="modelId" class="input w-auto max-w-full" aria-label="选择问答模型" :disabled="streaming">
+            <option value="">默认模型</option>
+            <option v-for="model in chatModels" :key="model.id" :value="model.id">{{ model.name }}</option>
+          </select>
+        </div>
         <div class="flex items-end gap-2">
           <textarea
             v-model="question"
@@ -238,6 +272,71 @@ import { api, streamChat } from '../store'
 import { renderMarkdown } from '../utils/markdown'
 
 const kbs = ref([])
+const chatModels = ref([])
+const useMemory = ref(true)
+const memoryBusy = ref(false)
+const editingMemory = ref(false)
+const automatic = ref(false)
+const learnedItems = ref([])
+
+async function changeAuto(key) {
+  memoryBusy.value = true
+  try {
+    if (key) {
+      await api.forgetMemory(key)
+      learnedItems.value = learnedItems.value.filter(item => item.key !== key)
+      memoryStatus.value = '已遗忘，已有对话记录保留'
+    } else {
+      await api.setAutomatic(!automatic.value)
+      automatic.value = !automatic.value
+      memoryStatus.value = automatic.value ? '已开启自动记忆' : '已暂停自动记忆'
+    }
+  } catch {
+    memoryStatus.value = '未能确认更新结果，请重新打开个人记忆'
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
+const draft = ref('')
+const memoryStatus = ref('')
+
+async function openMemory() {
+  memoryBusy.value = true
+  try {
+    const data = await api.readMemory()
+    if (!data.enabled) {
+      memoryStatus.value = '尚未配置 OpenViking'
+      return
+    }
+    automatic.value = data.automatic
+    learnedItems.value = data.items || []
+    draft.value = data.content
+    editingMemory.value = true
+    memoryStatus.value = ''
+  } catch {
+    memoryStatus.value = '暂时无法读取记忆'
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
+async function updateMemory(clear) {
+  if (clear && !window.confirm('清空全部手动和自动记忆并关闭自动记忆？已有聊天记录会保留。')) return
+  memoryBusy.value = true
+  try {
+    await api.saveMemory(clear ? '' : draft.value.trim())
+    editingMemory.value = false
+    draft.value = ''
+    memoryStatus.value = clear ? '记忆已清空' : '记忆已保存'
+  } catch {
+    memoryStatus.value = '未能确认保存结果，请重新读取'
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
+const modelId = ref('')
 const sessions = ref([])
 const messages = ref([])
 const kbId = ref('')
@@ -443,10 +542,26 @@ async function runAsk(q, { bypassCache = false, replaceIndex = -1 } = {}) {
   startDrain(assistant)
 
   try {
+    memoryStatus.value = useMemory.value ? '' : '本次不读取记忆'
     await streamChat(
-      { session_id: sessionId.value, question: q, bypass_cache: bypassCache },
+      {
+        session_id: sessionId.value,
+        question: q,
+        bypass_cache: bypassCache,
+        use_memory: useMemory.value,
+        model_config_id: modelId.value || null,
+      },
       (event, data) => {
-        if (event === 'retrieval') {
+        if (event === 'memory') {
+          memoryStatus.value = { partial: '仅载入手动记忆', loaded: '已读取记忆', empty: '暂无记忆', unavailable: '记忆暂不可用，本次仅使用常规问答' }[data.status]
+          if (data.learned && editingMemory.value) {
+            api.readMemory().then(result => { learnedItems.value = result.items || [] })
+              .catch(() => { memoryStatus.value = '请重新打开个人记忆查看最新条目' })
+          }
+          if (data.learned) memoryStatus.value += ' · 更新 ' + data.learned + ' 条'
+          if (data.matched) memoryStatus.value += ' · 召回 ' + data.matched + ' 条'
+          if (data.degraded) memoryStatus.value += ' · 语义服务暂不可用'
+        } else if (event === 'retrieval') {
           assistant.retrieval = {
             candidates: data.candidates ?? 0,
             reranked: data.reranked ?? 0,
@@ -529,8 +644,13 @@ function scrollBottom() {
 }
 
 onMounted(async () => {
-  await loadKbs()
-  await loadSessions()
+  await Promise.all([
+    loadKbs(),
+    loadSessions(),
+    api.listChatModels()
+      .then((models) => { chatModels.value = models })
+      .catch(() => { error.value = '模型列表加载失败，可继续使用默认模型。' }),
+  ])
 })
 
 onBeforeUnmount(() => {

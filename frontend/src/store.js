@@ -68,12 +68,17 @@ export const api = {
   reprocess: (docId) => http.post(`/documents/${docId}/reprocess`).then((r) => r.data),
   deleteDocument: (docId) => http.delete(`/documents/${docId}`).then((r) => r.data),
 
+  readMemory: () => http.get('/chat/memory').then(r => r.data),
+  setAutomatic: enabled => http.put('/chat/memory/automatic', { enabled }),
+  forgetMemory: key => http.delete('/chat/memory/automatic/' + encodeURIComponent(key)),
+  saveMemory: content => http.put('/chat/memory', { content }),
   listSessions: () => http.get('/chat/sessions').then((r) => r.data),
   createSession: (kbId, title) => http.post('/chat/sessions', { kb_id: kbId, title }).then((r) => r.data),
   deleteSession: (id) => http.delete(`/chat/sessions/${id}`).then((r) => r.data),
   listMessages: (sessionId) => http.get(`/chat/sessions/${sessionId}/messages`).then((r) => r.data),
   feedback: (messageId, payload) => http.post(`/chat/messages/${messageId}/feedback`, payload).then((r) => r.data),
 
+  listChatModels: () => http.get('/chat/models').then((r) => r.data),
   listModels: () => http.get('/model-configs').then((r) => r.data),
   createModel: (payload) => http.post('/model-configs', payload).then((r) => r.data),
   updateModel: (id, payload) => http.put(`/model-configs/${id}`, payload).then((r) => r.data),
