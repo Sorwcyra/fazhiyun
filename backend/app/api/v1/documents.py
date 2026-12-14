@@ -55,6 +55,9 @@ def _validate_file(filename: str, data: bytes, content_type: str | None) -> str:
 def list_documents(
     kb_id: str = Query(...),
     status: str | None = Query(default=None),
+    title: str | None = Query(default=None, max_length=256),
+    offset: int = Query(default=0, ge=0),
+    limit: int | None = Query(default=None, ge=1, le=500),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -62,7 +65,11 @@ def list_documents(
     stmt = select(Document).where(Document.kb_id == kb_id)
     if status:
         stmt = stmt.where(Document.status == status)
-    stmt = stmt.order_by(Document.created_at.desc())
+    if title:
+        stmt = stmt.where(Document.title.contains(title, autoescape=True))
+    stmt = stmt.order_by(Document.created_at.desc(), Document.id).offset(offset)
+    if limit is not None:
+        stmt = stmt.limit(limit)
     return [DocumentOut.model_validate(d) for d in db.scalars(stmt).all()]
 
 
@@ -207,7 +214,7 @@ def delete_document(
         raise not_found("文档")
     kb_id = doc.kb_id
     kb = get_manageable_kb(doc.kb_id, user, db)
-    if kb.owner_id != user.id and user.role not in ("kb_admin", "sys_admin"):
+    if kb.owner_id != user.id and user.role != "sys_admin":
         from app.utils.errors import forbidden
 
         raise forbidden("仅知识库所有者或管理员可删除文档")

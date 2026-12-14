@@ -69,6 +69,11 @@
     <div class="card overflow-hidden">
       <div class="card-head">
         <span class="card-title">文档列表</span>
+        <input v-model.trim="search" class="input max-w-xs" maxlength="256" placeholder="按法规名称搜索，回车确认"
+          @keyup.enter="changePage(0)" />
+        <button class="btn btn-ghost btn-sm" :disabled="!page" @click="changePage(page - 1)">上一页</button>
+        <span class="text-xs">第 {{ page + 1 }} 页</span>
+        <button class="btn btn-ghost btn-sm" :disabled="!hasNext" @click="changePage(page + 1)">下一页</button>
         <button class="btn btn-ghost btn-sm" @click="load">
           <RefreshCw class="h-3.5 w-3.5" /> 刷新
         </button>
@@ -165,6 +170,14 @@ import { api } from '../store'
 const route = useRoute()
 const kbs = ref([])
 const docs = ref([])
+const page = ref(0)
+const search = ref('')
+const hasNext = ref(false)
+let requestId = 0
+function changePage(n) {
+  page.value = n
+  return load()
+}
 const kbId = ref(route.query.kb || '')
 const title = ref('')
 const url = ref('')
@@ -199,8 +212,16 @@ function onDrop(e) {
 }
 
 async function load() {
-  if (!kbId.value) return
-  docs.value = await api.listDocuments(kbId.value)
+  const id = ++requestId
+  if (!kbId.value) {
+    docs.value = []
+    hasNext.value = false
+    return
+  }
+  const rows = await api.listDocuments(kbId.value, null, { title: search.value, offset: page.value * 50, limit: 51 })
+  if (id !== requestId) return
+  hasNext.value = rows.length > 50
+  docs.value = rows.slice(0, 50)
 }
 
 async function upload() {
@@ -241,12 +262,17 @@ async function remove(doc) {
   }
 }
 
-watch(kbId, load)
+watch(kbId, () => {
+  search.value = ''
+  changePage(0)
+})
 
 onMounted(async () => {
   kbs.value = await api.listKbs()
   await load()
-  timer = setInterval(load, 5000)
+  timer = setInterval(() => {
+    if (docs.value.some(doc => !['indexed', 'failed'].includes(doc.status))) load()
+  }, 5000)
 })
 onBeforeUnmount(() => clearInterval(timer))
 </script>

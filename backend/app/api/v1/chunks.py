@@ -24,8 +24,8 @@ from app.utils.errors import bad_request, not_found
 router = APIRouter(prefix="/chunks", tags=["chunks"])
 
 
-def _doc_titles(db: Session, kb_id: str) -> dict[str, str]:
-    rows = db.query(Document.id, Document.title).filter(Document.kb_id == kb_id).all()
+def _doc_titles(db: Session, kb_id: str, ids: set[str]) -> dict[str, str]:
+    rows = db.query(Document.id, Document.title).filter(Document.kb_id == kb_id, Document.id.in_(ids)).all()
     return {r[0]: r[1] for r in rows}
 
 
@@ -70,8 +70,9 @@ def list_chunks(
         stmt = stmt.where(DocumentChunk.content.contains(keyword))
     stmt = stmt.order_by(DocumentChunk.doc_id, DocumentChunk.seq).limit(limit)
 
-    titles = _doc_titles(db, kb_id)
-    return [_to_out(c, titles) for c in db.scalars(stmt).all()]
+    rows = db.scalars(stmt).all()
+    titles = _doc_titles(db, kb_id, {row.doc_id for row in rows})
+    return [_to_out(c, titles) for c in rows]
 
 
 @router.put("/{chunk_id}", response_model=ChunkEditResult)
@@ -145,7 +146,7 @@ def update_chunk(
     # 知识块内容已变 → 该库问答缓存失效
     bump_kb_epoch(chunk.kb_id)
 
-    titles = _doc_titles(db, chunk.kb_id)
+    titles = _doc_titles(db, chunk.kb_id, {chunk.doc_id})
     return ChunkEditResult(chunk=_to_out(chunk, titles), reindexed=reindexed, message=message)
 
 

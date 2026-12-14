@@ -53,8 +53,8 @@ export const api = {
   deleteChunk: (chunkId) => http.delete(`/chunks/${chunkId}`).then((r) => r.data),
   reindexKb: (kbId) => http.post(`/knowledge-bases/${kbId}/reindex`).then((r) => r.data),
 
-  listDocuments: (kbId, status) =>
-    http.get('/documents', { params: { kb_id: kbId, ...(status ? { status } : {}) } }).then((r) => r.data),
+  listDocuments: (kbId, status, page = {}) =>
+    http.get('/documents', { params: { kb_id: kbId, ...page, ...(status ? { status } : {}) } }).then((r) => r.data),
   uploadDocument: (kbId, file, title) => {
     const form = new FormData()
     form.append('kb_id', kbId)
@@ -64,6 +64,7 @@ export const api = {
   },
   importFromUrl: (kbId, url, title) =>
     http.post('/documents/from-url', { kb_id: kbId, url, title }).then((r) => r.data),
+  getDocument: (docId) => http.get(`/documents/${docId}`).then(r => r.data),
   reprocess: (docId) => http.post(`/documents/${docId}/reprocess`).then((r) => r.data),
   deleteDocument: (docId) => http.delete(`/documents/${docId}`).then((r) => r.data),
 

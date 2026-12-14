@@ -7,10 +7,15 @@
           <option value="">请选择知识库…</option>
           <option v-for="kb in kbs" :key="kb.id" :value="kb.id">{{ kb.name }}</option>
         </select>
-        <select v-model="docId" class="input">
+        <div>
+          <input v-model.trim="docFilter" class="input mb-1" placeholder="按法规名称筛选，回车确认" maxlength="256"
+            @keyup.enter="docId = ''; loadDocs()" />
+          <select v-model="docId" class="input">
           <option value="">全部文档</option>
           <option v-for="d in docs" :key="d.id" :value="d.id">{{ d.title }}</option>
-        </select>
+          </select>
+          <small v-if="docs.length === 100">显示前 100 份，请按名称缩小范围</small>
+        </div>
         <div class="relative">
           <Search class="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input v-model="keyword" class="input pl-8" placeholder="按内容关键词过滤，回车搜索" @keyup.enter="load" />
@@ -123,6 +128,7 @@ import { api } from '../store'
 const route = useRoute()
 const kbs = ref([])
 const docs = ref([])
+const docFilter = ref('')
 const chunks = ref([])
 const kbId = ref(route.query.kb || '')
 const docId = ref(route.query.doc || '')
@@ -144,7 +150,15 @@ async function load() {
 }
 
 async function loadDocs() {
-  docs.value = kbId.value ? await api.listDocuments(kbId.value) : []
+  const id = kbId.value
+  const title = docFilter.value
+  const result = id ? await api.listDocuments(id, null, { title, limit: 100 }) : []
+  if (id !== kbId.value || title !== docFilter.value) return
+  if (docId.value && !result.some(doc => doc.id === docId.value)) {
+    const selected = await api.getDocument(docId.value)
+    if (id === kbId.value && selected.kb_id === id) result.unshift(selected)
+  }
+  if (id === kbId.value) docs.value = result
 }
 
 async function save(c) {
@@ -186,6 +200,7 @@ async function remove(c) {
 }
 
 watch(kbId, async () => {
+  docFilter.value = ''
   docId.value = ''
   await loadDocs()
   await load()
