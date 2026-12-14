@@ -58,7 +58,7 @@ def _cache_key(
     """
     raw = "|".join(
         [
-            "article-retrieval-v5-public-only",
+            "article-retrieval-v6-original-prompt",
             settings.qdrant_collection,
             settings.embedding_model,
             settings.reranker_model if settings.reranker_enabled else "disabled",
