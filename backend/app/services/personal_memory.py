@@ -34,7 +34,8 @@ def _request(uid: str, method: str, path: str, content: str = "", *, automatic: 
             method,
             settings.openviking_url.rstrip("/") + "/api/v1/" + path,
             headers=headers,
-            timeout=2.0,
+            # Persisting or deleting a file can take longer than an interactive read.
+            timeout=httpx.Timeout(2.0, read=2.0 if method == "GET" else 12.0),
             trust_env=False,
             **options,
         )
