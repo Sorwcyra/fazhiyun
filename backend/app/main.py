@@ -124,7 +124,10 @@ async def validation_handler(request: Request, exc: RequestValidationError):
     rid = getattr(request.state, "request_id", "")
     return JSONResponse(
         status_code=422,
-        content=error_body("VALIDATION_ERROR", "请求参数校验失败", rid, exc.errors()),
+        content=error_body(
+            "VALIDATION_ERROR", "请求参数校验失败", rid,
+            [{"loc": e["loc"], "type": e["type"], "msg": e["msg"]} for e in exc.errors()],
+        ),
     )
 
 
