@@ -130,7 +130,18 @@ class MessageOut(ORMModel):
     rating: int | None = None
 
 
+class MemorySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
+class PersonalMemory(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str = Field(max_length=800)
+
+
 class ChatRequest(BaseModel):
+    use_memory: bool = True
     session_id: str
     question: str = Field(min_length=1)
     model_config_id: str | None = None
