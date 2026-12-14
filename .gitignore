@@ -36,3 +36,22 @@ backend/sse*.txt
 .workbuddy-ai/
 
 deploy/centos/.memory.env
+
+# 本地报告、评测与运行记录
+/法智云_RAGAS质量评测报告.md
+/法智云_引用溯源修复验证报告.md
+/法智云_法律模型微调手册.md
+/法智云_部署与缓存验证报告.md
+/法智云_*评测*.md
+/法智云_*复测*.md
+/法智云_*测试*.md
+/法智云_*验证报告*.md
+/test-results/
+/backend/test-results/
+/backend/eval-results/
+/frontend/test-results/
+/frontend/playwright-report/
+.coverage
+coverage.xml
+htmlcov/
+pytest-report.*
