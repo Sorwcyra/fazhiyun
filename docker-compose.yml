@@ -76,7 +76,21 @@ services:
       timeout: 5s
       retries: 10
 
+  openviking:
+    profiles: ["memory"]
+    command: ["--without-bot"]
+    image: ghcr.io/volcengine/openviking@sha256:246138bf98a43516f5630f5d405c1e2c014cc9779de4280a884e6b0bbe936059
+    environment:
+      OPENVIKING_CONFIG_FILE: /tmp/fzy-ov.conf
+      OPENVIKING_CONF_CONTENT: >-
+        {"vlm":{"provider":"openai","api_base":"${OPENVIKING_VLM_URL:-http://host.docker.internal:11435/v1}","model":"${OPENVIKING_VLM_MODEL:-qwen2.5vl:3b}","api_key":"${OPENVIKING_VLM_KEY:-local}"},"server":{"host":"0.0.0.0","port":1933,"auth_mode":"trusted","root_api_key":"${OPENVIKING_API_KEY:-}"},"storage":{"workspace":"/app/.openviking/data"}}
+    ports:
+      - "127.0.0.1:1933:1933"
+    volumes:
+      - fzy-memory:/app/.openviking
+
 volumes:
+  fzy-memory:
   mysql_data:
   redis_data:
   qdrant_data:

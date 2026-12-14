@@ -16,6 +16,10 @@ class Settings(BaseSettings):
     )
 
     # ---- 应用 ----
+    memory_embedding_url: str = "http://127.0.0.1:11434/v1"
+    memory_embedding_model: str = "BAAI/bge-small-zh-v1.5"
+    openviking_url: str = ""
+    openviking_api_key: str = ""
     app_name: str = "法智云"
     app_env: str = "dev"
     debug: bool = True
