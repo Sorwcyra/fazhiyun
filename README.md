@@ -97,7 +97,7 @@ npm run dev              # http://localhost:5173
 | MinIO 控制台 | http://localhost:19001（minioadmin / minioadmin） |
 | Qdrant 面板 | http://localhost:6333/dashboard |
 
-默认管理员：**admin / admin123**（首次启动自动创建）。
+首次启动时根据 ADMIN_USERNAME 和 ADMIN_PASSWORD 创建管理员。请在 .env 配置独立强密码。已有账号可在登录后使用侧边栏「修改密码」，修改环境变量不会重置已创建的账号。
 
 > 宿主机端口可在 `.env` 覆盖：`BACKEND_PORT`（后端）、`MYSQL_PORT`、`REDIS_PORT`、`QDRANT_PORT`、`MINIO_PORT` 等。
 > 前端通过 `frontend/.env.local` 的 `VITE_API_TARGET` 把 `/api` 代理到后端，默认 `http://127.0.0.1:18000`。
@@ -232,7 +232,12 @@ RERANKER_MODEL=BAAI/bge-reranker-v2-m3
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| POST | `/api/v1/auth/login` | 登录（JWT） |
+| POST | `/api/v1/auth/login` | 普通用户和管理员统一登录（JWT） |
+| POST | `/api/v1/auth/register` | 自助注册，仅创建普通账号，成功后自动登录 |
+| GET | `/api/v1/auth/me` | 当前账号信息 |
+| PUT | `/api/v1/auth/me/password` | 验证当前密码，更新密码并返回新登录凭证 |
+| GET / POST | `/api/v1/auth/users` | 管理员按用户名或昵称搜索、分页查看或新建用户 |
+| PATCH | `/api/v1/auth/users/{uid}` | 管理员更新其他账号的昵称、角色、启停状态或密码 |
 | GET/POST | `/api/v1/knowledge-bases` | 知识库列表 / 创建 |
 | POST | `/api/v1/knowledge-bases/{id}/reindex` | 重建索引 |
 | POST | `/api/v1/documents/upload` | 文件导入（PDF/HTML/MD/TXT） |
@@ -468,6 +473,8 @@ uv run python scripts/loadtest.py --target chat -c 5 -n 20 \
 精确查询如「《民法典》第577条」直接按文档标题和条号查找，唯一匹配时跳过向量召回与重排。普通问题通过 MySQL 全文初筛、候选池 BM25 和向量排名融合召回，再经重排筛选。超过 320 字的法律条文按句末优先切分，相邻子块重叠 32 字；命中后按同库、同文档、同条号和序号恢复原文。旧库可直接查询，重新索引后才使用新切块策略。
 
 ## 两级权限与个人记忆
+
+登录与注册位于 /login、/register。用户名为 3～32 个英文字母、数字、点、下划线或短横线，密码至少 8 个字符且 UTF-8 编码不超过 72 字节。注册开放后，新用户可以使用共享知识库和已启用的模型，部署前请确认访问范围及调用预算。管理员在 /users 管理账号。账号创建与改密使用 JSON 请求体，旧版本通过查询参数创建账号的调用需要迁移。升级后旧登录凭证失效，请重新登录。
 
 仅保留普通用户 user 与系统管理员 sys_admin。普通用户管理自己的知识库，可查询共享库。管理员可管理全部知识库。旧 kb_admin 和 auditor 登录后按普通用户授权，数据库原值保留。聊天会话和个人记忆始终绑定登录账号。
 
