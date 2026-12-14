@@ -5,13 +5,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from app.services.parser import ParsedBlock, ParsedDocument
 
 MAX_CHUNK_CHARS = 800
+ARTICLE_CHILD_CHARS = 320
+ARTICLE_OVERLAP = 32
 CHUNK_OVERLAP = 120
 MIN_CHUNK_CHARS = 40
 
@@ -38,73 +41,66 @@ class LegalChunker:
         )
 
     def chunk(self, parsed: ParsedDocument) -> list[ChunkDraft]:
-        # 1) 先按条款编号聚合：遇到新的条款编号即开新块
-        grouped: list[ParsedBlock] = []
-        buffer: list[str] = []
-        current: ParsedBlock | None = None
-
-        for block in parsed.blocks:
-            if block.article_no:
-                if current is not None and buffer:
-                    grouped.append(self._flush(current, buffer))
-                current = block
-                buffer = [block.text]
-            else:
-                if current is None:
-                    current = block
-                buffer.append(block.text)
-
-        if current is not None and buffer:
-            grouped.append(self._flush(current, buffer))
-
-        # 2) 超长块滑窗切分
         chunks: list[ChunkDraft] = []
-        seq = 0
-        for block in grouped:
-            text = block.text.strip()
-            if not text:
-                continue
-            if len(text) <= MAX_CHUNK_CHARS:
-                chunks.append(
-                    ChunkDraft(
-                        text=text,
-                        heading_path=block.heading_path,
-                        article_no=block.article_no,
-                        page_no=block.page_no,
-                        seq=seq,
-                        quality=parsed.quality,
-                    )
-                )
-                seq += 1
-                continue
-            for piece in self._splitter.split_text(text):
-                piece = piece.strip()
-                if len(piece) < MIN_CHUNK_CHARS and chunks:
-                    # 过短的尾块并入上一块，避免碎片
-                    chunks[-1].text += "\n" + piece
-                    continue
-                chunks.append(
-                    ChunkDraft(
-                        text=piece,
-                        heading_path=block.heading_path,
-                        article_no=block.article_no,
-                        page_no=block.page_no,
-                        seq=seq,
-                        quality=parsed.quality,
-                    )
-                )
-                seq += 1
-
+        for block in self._group_blocks(parsed):
+            for piece in self._pieces(block):
+                chunks.append(ChunkDraft(
+                    text=piece,
+                    heading_path=block.heading_path,
+                    article_no=block.article_no,
+                    page_no=block.page_no,
+                    seq=len(chunks),
+                    quality=parsed.quality,
+                ))
         return chunks
 
     @staticmethod
-    def _flush(block: ParsedBlock, buffer: list[str]) -> ParsedBlock:
-        return ParsedBlock(
-            text="\n".join(buffer),
-            heading_path=block.heading_path,
-            page_no=block.page_no,
-            article_no=block.article_no,
-        )
+    def _group_blocks(parsed: ParsedDocument) -> Iterator[ParsedBlock]:
+        """以新条号为界，后续段落沿用首段的页码和标题。"""
+        first = None
+        lines: list[str] = []
+        for block in parsed.blocks:
+            if block.article_no and first is not None:
+                yield replace(first, text="\n".join(lines))
+                lines.clear()
+                first = None
+            if first is None:
+                first = block
+            lines.append(block.text)
+        if first is not None:
+            yield replace(first, text="\n".join(lines))
 
+    def _pieces(self, block: ParsedBlock) -> Iterator[str]:
+        text = block.text.strip()
+        if not text:
+            return
+        if block.article_no and block.article_no.endswith("条"):
+            yield from self.article_children(text)
+        elif len(text) <= MAX_CHUNK_CHARS:
+            yield text
+        else:
+            # 普通文本的短尾只并入本组，不能跨条号修改上一个块。
+            pieces: list[str] = []
+            for part in self._splitter.split_text(text):
+                part = part.strip()
+                if pieces and len(part) < MIN_CHUNK_CHARS:
+                    pieces[-1] += "\n" + part
+                else:
+                    pieces.append(part)
+            yield from pieces
+
+    @staticmethod
+    def article_children(text: str) -> Iterator[str]:
+        """优先沿句末切分，固定重叠长度以便无损拼回原文。"""
+        start = 0
+        while len(text) - start > ARTICLE_CHILD_CHARS:
+            end = start + ARTICLE_CHILD_CHARS
+            boundary = max(text.rfind(ch, start + ARTICLE_CHILD_CHARS // 2, end)
+                           for ch in "。；\n")
+            if boundary >= 0:
+                end = boundary + 1
+            yield text[start:end]
+            start = end - ARTICLE_OVERLAP
+        yield text[start:]
 
 chunker = LegalChunker()

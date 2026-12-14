@@ -15,9 +15,8 @@ import dataclasses
 import re
 
 from app.services.retriever import Candidate
+from app.services.legal_articles import ARTICLE, article_forms, named_law
 
-# 答案中的条号引用，兼容 （第七十五条）/【第七十五条】/ 第七十五条 等写法
-_ARTICLE_RE = re.compile(r"第\s*[一二三四五六七八九十百千零〇\d]+\s*条")
 # 无条号块的兜底：参考资料N / [n]
 _FALLBACK_RE = re.compile(r"(?:参考资料|\[)\s*(\d{1,2})\s*[）\]]?")
 
@@ -29,7 +28,7 @@ def _norm_article(text: str) -> str:
 def merge_same_article(candidates: list[Candidate]) -> list[Candidate]:
     """把同一 (doc_id, article_no) 的多个块合并成完整条文。
 
-    切块时超过 800 字的法条会被拆成多块（共用同一个 article_no）。检索命中其中一块时，
+    切块时超过子块长度上限的法条会被拆成多块（共用同一个 article_no）。检索命中其中一块时，
     喂给模型的只有片段——法条被腰斩，后半段的例外条款、但书容易整个丢掉。
     这里按条号合并，用完整条文做上下文。
 
@@ -119,20 +118,24 @@ def map_answer_citations(
     if not candidates or not citations:
         return []
 
-    by_article: dict[str, dict] = {}
+    by_article: dict[str, list[dict]] = {}
     for cand, cit in zip(candidates, citations, strict=False):
         if cand.article_no:
-            by_article.setdefault(_norm_article(cand.article_no), cit)
+            by_article.setdefault(_norm_article(cand.article_no), []).append(cit)
 
     used: list[dict] = []
     seen: set[int] = set()
-
-    for m in _ARTICLE_RE.finditer(answer or ""):
-        cit = by_article.get(_norm_article(m.group(0)))
-        if cit and cit["index"] not in seen:
-            seen.add(cit["index"])
-            used.append(cit)
-    if used:
+    matches = list(ARTICLE.finditer(answer or ""))
+    for m in matches:
+        hits = [cit for form in article_forms(m[1]) for cit in by_article.get(form, [])]
+        prefix = answer[:m.start()].rstrip()
+        if len(hits) > 1 or prefix.endswith("》"):
+            hits = [cit for cit in hits if named_law(prefix, cit["doc_title"]
+                    or cit["heading_path"].split("｜")[0].strip())]
+        if len(hits) == 1 and hits[0]["index"] not in seen:
+            seen.add(hits[0]["index"])
+            used.append(hits[0])
+    if matches:
         return used
 
     # 兜底：序号引用
