@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,7 +18,7 @@ from app.schemas import LoginRequest, TokenOut, UserOut
 from app.services import audit
 from app.utils import new_id
 from app.utils.enums import Role
-from app.utils.errors import bad_request, conflict, unauthorized
+from app.utils.errors import bad_request, conflict, not_found, unauthorized
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -95,3 +96,66 @@ def register(payload: Registration, db: Session = Depends(get_db)):
 @router.post("/users", response_model=UserOut, status_code=201)
 def create_user(payload: AdminCreate, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     return add_account(db, payload, payload.role, admin.id)
+
+
+class AccountUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    display_name: str | None = None
+    status: str | None = None
+    role: str | None = None
+    password: str | None = None
+
+
+@router.get("/users")
+def list_users(
+    q: str = Query("", max_length=64),
+    page: int = Query(1, ge=1),
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    users = db.query(User)
+    if q.strip():
+        users = users.filter(
+            or_(
+                User.username.contains(q.strip(), autoescape=True),
+                User.display_name.contains(q.strip(), autoescape=True),
+            )
+        )
+    rows = users.order_by(User.created_at.desc(), User.id).offset((page - 1) * 20).limit(20).all()
+    return {"total": users.count(), "items": [UserOut.model_validate(u) for u in rows]}
+
+
+@router.patch("/users/{uid}", response_model=UserOut)
+def update_user(uid: str, payload: AccountUpdate, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    if uid == admin.id:
+        raise bad_request("请勿通过管理界面修改自己的账号")
+    target = db.query(User).filter(User.id == uid).with_for_update().one_or_none()
+    if target is None:
+        raise not_found("用户")
+    if payload.display_name is not None:
+        name = payload.display_name.strip()
+        if not name or len(name) > 64:
+            raise bad_request("昵称须为 1～64 个字符")
+        target.display_name = name
+    if payload.role is not None:
+        if payload.role not in Role.ALL:
+            raise bad_request("无效角色")
+        target.role = payload.role
+    if payload.status is not None:
+        if payload.status not in ("active", "disabled"):
+            raise bad_request("无效账号状态")
+        target.status = payload.status
+    if payload.password is not None:
+        validate_password(payload.password)
+        target.password_hash = hash_password(payload.password)
+    audit.record(
+        db,
+        action="user.update",
+        actor=admin.id,
+        object_type="user",
+        object_id=uid,
+        detail={"fields": sorted(payload.model_fields_set)},
+    )
+    db.commit()
+    db.refresh(target)
+    return target
