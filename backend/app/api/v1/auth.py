@@ -159,3 +159,24 @@ def update_user(uid: str, payload: AccountUpdate, admin: User = Depends(require_
     db.commit()
     db.refresh(target)
     return target
+
+
+class PasswordChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current_password: str
+    new_password: str
+
+
+@router.put("/me/password", response_model=TokenOut)
+def change_password(payload: PasswordChange, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    target = db.query(User).filter(User.id == user.id).populate_existing().with_for_update().one()
+    if target.status != "active" or not verify_password(payload.current_password, target.password_hash):
+        raise bad_request("当前密码有误")
+    validate_password(payload.new_password)
+    if payload.current_password == payload.new_password:
+        raise bad_request("新密码不能与当前密码相同")
+    target.password_hash = hash_password(payload.new_password)
+    audit.record(db, action="user.password_change", actor=user.id, object_type="user", object_id=user.id)
+    db.commit()
+    db.refresh(target)
+    return TokenOut(access_token=create_access_token(target), user=UserOut.model_validate(target))
