@@ -1,0 +1,15 @@
+services:
+  openviking:
+    image: fzy-openviking:0.5.8
+    restart: unless-stopped
+    command: ["--without-bot"]
+    env_file:
+      - ./deploy/centos/.memory.env
+    environment:
+      OPENVIKING_CONFIG_FILE: /tmp/fzy-ov.conf
+    ports:
+      - "${FZY_BIND_IP}:1933:1933"
+    volumes:
+      - fzy-memory:/app/.openviking
+volumes:
+  fzy-memory:
