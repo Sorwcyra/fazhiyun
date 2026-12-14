@@ -10,24 +10,79 @@ import json
 import logging
 import time
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_authorized_kb, get_current_user
 from app.core.db import SessionLocal, get_db
-from app.models import ChatMessage, ChatSession, Feedback, User
-from app.schemas import ChatRequest, FeedbackCreate, MessageOut, SessionCreate, SessionOut
-from app.services import audit
+from app.models import ChatMessage, ChatSession, Feedback, ModelConfig, User
+from app.schemas import (
+    ChatRequest,
+    FeedbackCreate,
+    MemorySettings,
+    MessageOut,
+    PersonalMemory,
+    SessionCreate,
+    SessionOut,
+)
+from app.services import audit, auto_memory, personal_memory
 from app.services.rag import rag_service
 from app.utils import new_id
-from app.utils.enums import SessionStatus
-from app.utils.errors import forbidden, not_found
+from app.utils.enums import ModelStatus, SessionStatus
+from app.utils.errors import bad_request, forbidden, not_found
 
 logger = logging.getLogger("fazhiyun")
-
 router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+@router.get("/memory")
+def read_memory(user: User = Depends(get_current_user)):
+    try:
+        if not personal_memory.enabled():
+            return {"enabled": False, "content": ""}
+        state, _ = auto_memory.update(user.id)
+        return {
+            "enabled": True,
+            "content": personal_memory.read(user.id),
+            "automatic": state.enabled,
+            "items": [
+                {"key": k, "text": auto_memory.label(k, v.value), "expires": v.expires} for k, v in state.items.items()
+            ],
+        }
+    except personal_memory.Unavailable:
+        raise HTTPException(503, "个人记忆暂不可用") from None
+
+
+@router.put("/memory/automatic")
+def toggle_memory(payload: MemorySettings, user: User = Depends(get_current_user)):
+    try:
+        auto_memory.update(user.id, enabled=payload.enabled)
+        return {"ok": True}
+    except personal_memory.Unavailable:
+        raise HTTPException(503, "无法更新自动记忆设置") from None
+
+
+@router.delete("/memory/automatic/{key}")
+def forget_memory(key: str, user: User = Depends(get_current_user)):
+    try:
+        auto_memory.update(user.id, forget=key)
+        return {"ok": True}
+    except personal_memory.Unavailable:
+        raise HTTPException(503, "无法删除该记忆") from None
+
+
+@router.put("/memory")
+def save_memory(payload: PersonalMemory, user: User = Depends(get_current_user)):
+    try:
+        if payload.content.strip():
+            personal_memory.save(user.id, payload.content.strip())
+        else:
+            auto_memory.clear(user.id)
+        return {"ok": True}
+    except personal_memory.Unavailable:
+        raise HTTPException(503, "未能确认保存结果，请重新读取个人记忆") from None
 
 
 def _sse(event: str, data: dict) -> str:
@@ -35,9 +90,7 @@ def _sse(event: str, data: dict) -> str:
 
 
 @router.post("/sessions", response_model=SessionOut, status_code=201)
-def create_session(
-    payload: SessionCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)
-):
+def create_session(payload: SessionCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     get_authorized_kb(payload.kb_id, user, db)
     session = ChatSession(
         id=new_id("ses"),
@@ -53,18 +106,12 @@ def create_session(
 
 @router.get("/sessions", response_model=list[SessionOut])
 def list_sessions(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    stmt = (
-        select(ChatSession)
-        .where(ChatSession.user_id == user.id)
-        .order_by(ChatSession.created_at.desc())
-    )
+    stmt = select(ChatSession).where(ChatSession.user_id == user.id).order_by(ChatSession.created_at.desc())
     return [SessionOut.model_validate(s) for s in db.scalars(stmt).all()]
 
 
 @router.delete("/sessions/{session_id}")
-def delete_session(
-    session_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)
-):
+def delete_session(session_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     session = db.get(ChatSession, session_id)
     if not session:
         raise not_found("会话")
@@ -100,19 +147,23 @@ def list_messages(
     ids = [m.id for m in msgs]
     ratings: dict[str, int] = {}
     if ids:
-        for fb in db.scalars(
-            select(Feedback).where(Feedback.user_id == user.id, Feedback.message_id.in_(ids))
-        ).all():
+        for fb in db.scalars(select(Feedback).where(Feedback.user_id == user.id, Feedback.message_id.in_(ids))).all():
             ratings[fb.message_id] = fb.rating
-    return [
-        MessageOut.model_validate(m).model_copy(update={"rating": ratings.get(m.id)}) for m in msgs
-    ]
+    return [MessageOut.model_validate(m).model_copy(update={"rating": ratings.get(m.id)}) for m in msgs]
+
+
+@router.get("/models")
+def selectable_models(_: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[dict[str, str]]:
+    rows = db.execute(
+        select(ModelConfig.id, ModelConfig.name)
+        .where(ModelConfig.status == ModelStatus.ACTIVE)
+        .order_by(ModelConfig.is_default.desc(), ModelConfig.created_at)
+    )
+    return [{"id": model_id, "name": name} for model_id, name in rows]
 
 
 @router.post("/completions")
-def completions(
-    payload: ChatRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)
-):
+def completions(payload: ChatRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """发起问答，SSE 流式返回（含检索明细与引用）。"""
     session = db.get(ChatSession, payload.session_id)
     if not session:
@@ -120,6 +171,11 @@ def completions(
     if session.user_id != user.id:
         raise forbidden("仅会话所有者可使用该会话")
     get_authorized_kb(session.kb_id, user, db)
+
+    if payload.model_config_id:
+        selected = db.get(ModelConfig, payload.model_config_id)
+        if selected is None or selected.status != ModelStatus.ACTIVE:
+            raise bad_request("所选模型不可用，请重新选择模型")
 
     # 多轮上下文：取最近 6 条历史（在落库本轮提问之前取，避免把自己也算进去）。
     # 多轮的价值在于指代消解 —— 「那试用期呢」靠它才知道在问哪部法律。
@@ -149,6 +205,7 @@ def completions(
         session.title = payload.question[:60]
     db.commit()
 
+    owner_id = user.id
     session_id = session.id
     kb_id = session.kb_id
     model_config_id = payload.model_config_id or session.model_config_id
@@ -187,9 +244,25 @@ def completions(
     def event_stream():
         sdb: Session = SessionLocal()
         answer_parts: list[str] = []
-        done_data: dict = {}
-        persisted = False
         try:
+            memory = ""
+            if payload.use_memory and personal_memory.enabled():
+                try:
+                    memory = personal_memory.read(owner_id)
+                    state, learned = auto_memory.update(owner_id, text="" if payload.bypass_cache else payload.question)
+                    matches, degraded = auto_memory.recall(state, payload.question)
+                    memory = "\n".join(filter(None, [memory, *matches]))
+                    yield _sse(
+                        "memory",
+                        {
+                            "status": "loaded" if memory else "empty",
+                            "learned": learned,
+                            "matched": len(matches),
+                            "degraded": degraded,
+                        },
+                    )
+                except personal_memory.Unavailable:
+                    yield _sse("memory", {"status": "partial" if memory else "unavailable"})
             stream = rag_service.answer_stream(
                 sdb,
                 question=payload.question,
@@ -198,6 +271,7 @@ def completions(
                 top_n=payload.top_n,
                 score_threshold=payload.score_threshold,
                 history=history,
+                memory=memory,
                 bypass_cache=payload.bypass_cache,
             )
             for ev in stream:
@@ -207,7 +281,6 @@ def completions(
                 elif ev["event"] == "done":
                     done_data = ev["data"]
                     msg_id = _persist_answer(sdb, session_id, done_data, answer_parts)
-                    persisted = msg_id is not None
                     payload_done = dict(done_data)
                     if msg_id:
                         payload_done["message_id"] = msg_id
@@ -217,9 +290,7 @@ def completions(
         except Exception as exc:  # noqa: BLE001
             yield _sse("error", {"message": f"服务异常：{exc}"})
         finally:
-            # 兜底：done 没走到（如中途异常）但已有部分答案时也落库，避免丢记录
-            if not persisted:
-                _persist_answer(sdb, session_id, done_data, answer_parts)
+            # 仅在 done 时保存，断流后的半截答案不能成为下一轮上下文。
             sdb.close()
 
     return StreamingResponse(
@@ -243,9 +314,7 @@ def submit_feedback(
     if not session or session.user_id != user.id:
         raise forbidden("仅会话所有者可反馈")
 
-    fb = db.scalars(
-        select(Feedback).where(Feedback.message_id == message_id, Feedback.user_id == user.id)
-    ).first()
+    fb = db.scalars(select(Feedback).where(Feedback.message_id == message_id, Feedback.user_id == user.id)).first()
     if fb is None:
         fb = Feedback(
             id=new_id("fb"),
