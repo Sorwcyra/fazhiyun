@@ -32,7 +32,10 @@ http.interceptors.response.use(
   (resp) => resp,
   (err) => {
     const body = err.response?.data
-    if (err.response?.status === 401) auth.clear()
+    if (err.response?.status === 401) {
+      auth.clear()
+      if (!['/login', '/register'].includes(location.pathname)) location.replace('/login')
+    }
     const message = body?.message || err.message || '请求失败'
     return Promise.reject(Object.assign(new Error(message), { code: body?.code, details: body?.details }))
   },
@@ -40,6 +43,7 @@ http.interceptors.response.use(
 
 // ---------------- API ----------------
 export const api = {
+  register: data => http.post('/auth/register', data).then(r => r.data),
   login: (username, password) => http.post('/auth/login', { username, password }).then((r) => r.data),
   me: () => http.get('/auth/me').then((r) => r.data),
 

@@ -13,6 +13,7 @@ import ModelConfigs from './views/ModelConfigs.vue'
 import Dashboard from './views/Dashboard.vue'
 
 const routes = [
+  { path: '/register', component: Login, meta: { public: true } },
   { path: '/login', component: Login, meta: { public: true } },
   { path: '/', redirect: '/chat' },
   { path: '/chat', component: Chat },
