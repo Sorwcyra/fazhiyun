@@ -1,0 +1,44 @@
+{
+  "司法解释": {
+    "sha256": "9de66fe49ff20a971cc5ccbe75a2ae587e33e4c333c5b5c79c543fcfc94fdf39",
+    "rows": 9071,
+    "parts": [
+      "司法解释.parquet"
+    ]
+  },
+  "地方法规": {
+    "sha256": "3d94eb6443a1f26f88f5854beaa22ce3c5ebf8d242af0d01498b82718ad15727",
+    "rows": 633295,
+    "parts": [
+      "地方法规.parquet.00",
+      "地方法规.parquet.01",
+      "地方法规.parquet.02",
+      "地方法规.parquet.03",
+      "地方法规.parquet.04",
+      "地方法规.parquet.05",
+      "地方法规.parquet.06",
+      "地方法规.parquet.07"
+    ]
+  },
+  "法律": {
+    "sha256": "85dfafaae23504a3b2a4ce577751c8eab94cc51e942702cb2e2404c43f0c02b8",
+    "rows": 37250,
+    "parts": [
+      "法律.parquet"
+    ]
+  },
+  "监察法规": {
+    "sha256": "242c6abd50207ba7d582aa16881d8dacbbb354060f9125889de7b0975e74a72b",
+    "rows": 347,
+    "parts": [
+      "监察法规.parquet"
+    ]
+  },
+  "行政法规": {
+    "sha256": "736920fd9f16beb2584c6b2c1d13886fbb64ac5c43bb1982cdb93112be153921",
+    "rows": 23309,
+    "parts": [
+      "行政法规.parquet"
+    ]
+  }
+}
