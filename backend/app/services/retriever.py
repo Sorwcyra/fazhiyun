@@ -3,7 +3,7 @@
 对应 FZY-SRS-001 §5.4 / §6.2「混合检索」能力。
 
 关键词一路有两条实现：
-- **主路径**：MySQL 全文索引（ngram 分词）—— 覆盖全库，索引在数据库侧，见 keyword_index。
+- **主路径**：MySQL 全文索引（ngram 分词）+ 候选池 BM25—— 覆盖全库，索引在数据库侧，见 keyword_index。
 - **降级路径**：Qdrant scroll 回进程内算 BM25 —— 只覆盖前 2000 条，仅在全索引不可用时兜底。
 
 RRF 融合只吃名次、不吃分数，所以两路的打分量纲不同不影响融合结果。
@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 
 from app.services.embedding import embedding_client
 from app.services.keyword_index import keyword_index
+from app.services.legal_articles import exact_article
 from app.services.vector_store import vector_store
 
 RRF_K = 60
@@ -69,6 +70,8 @@ def relevance_of(cand: Candidate) -> float:
     优先级：重排分 → 向量余弦相似度 → 关键词分饱和映射。
     避免把 RRF 融合分（量纲约 1/(60+rank)，0~0.033）直接与相似度阈值比较。
     """
+    if "metadata" in cand.sources:
+        return 1.0
     if cand.rerank_score is not None:
         return float(cand.rerank_score)
     if cand.vector_score > 0:
@@ -100,6 +103,36 @@ def _tokenize(text: str) -> list[str]:
     return tokens
 
 
+def bm25(query: str, docs: list[dict], limit: int) -> list[dict]:
+    """在全文候选池内计算 BM25，统计量仅来自本次候选。"""
+    if not docs:
+        return []
+    q_tokens = sorted(set(_tokenize(query)))
+    if not q_tokens:
+        return []
+
+    frequencies = [Counter(_tokenize(doc.get("content", ""))) for doc in docs]
+    lengths = [sum(tf.values()) or 1 for tf in frequencies]
+    n = len(docs)
+    avg_len = sum(lengths) / n
+    df = Counter(token for tf in frequencies for token in tf)
+    # 同一候选池内每个查询词的 IDF 固定，只计算一次。
+    idf = {t: math.log(1 + (n - df[t] + 0.5) / (df[t] + 0.5)) for t in q_tokens}
+    k1, b = 1.5, 0.75
+    scored: list[tuple[float, dict]] = []
+    for doc, tf, length in zip(docs, frequencies, lengths, strict=True):
+        norm = k1 * (1 - b + b * length / avg_len)
+        score = sum(
+            weight * (tf[t] * (k1 + 1)) / (tf[t] + norm)
+            for t, weight in idf.items() if t in tf
+        )
+        if score > 0:
+            scored.append((score, doc))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [{**doc, "score": score} for score, doc in scored[:limit]]
+
+
 class HybridRetriever:
     def retrieve(
         self,
@@ -109,64 +142,51 @@ class HybridRetriever:
         vector_limit: int | None = None,
         keyword_scan_limit: int = 2000,
     ) -> list[Candidate]:
+        exact = exact_article(query, kb_id)
+        if exact is not None:
+            return [Candidate(
+                chunk_id=exact.id, vector_id=exact.vector_id or "", content=exact.content,
+                doc_id=exact.doc_id, kb_id=kb_id, article_no=exact.article_no,
+                heading_path=exact.heading_path, page_no=exact.page_no,
+                sources=["metadata"], fused_score=1.0, relevance=1.0,
+            )]
         limit = vector_limit or top_k
-        vector_hits = self._vector_search(query, kb_id, limit)
+        # Snapshot imports index full text without creating external embeddings.
+        vector_hits = [] if kb_id.startswith("kb_snapshot_") else self._vector_search(query, kb_id, limit)
         keyword_hits = self._keyword_search(query, kb_id, limit, keyword_scan_limit)
 
+        return self._fuse(kb_id, vector_hits, keyword_hits, top_k)
+
+    @staticmethod
+    def _fuse(
+        kb_id: str, vector_hits: list[dict], keyword_hits: list[dict], top_k: int
+    ) -> list[Candidate]:
+        """同一知识块每路只计一次，保留各路原始分用于阈值判定。"""
         merged: dict[str, Candidate] = {}
-        vector_rank: dict[str, int] = {}
-        keyword_rank: dict[str, int] = {}
+        for source, hits in (("vector", vector_hits), ("keyword", keyword_hits)):
+            for rank, hit in enumerate(hits, start=1):
+                cid = hit.get("chunk_id") or hit.get("vector_id")
+                if not cid:
+                    continue
+                if cid not in merged:
+                    merged[cid] = Candidate(
+                        chunk_id=cid, kb_id=kb_id, doc_id=hit.get("doc_id", ""),
+                        vector_id=hit.get("vector_id", ""), content=hit.get("content", ""),
+                        heading_path=hit.get("heading_path", ""),
+                        article_no=hit.get("article_no"), page_no=hit.get("page_no"),
+                    )
+                cand = merged[cid]
+                if source in cand.sources:
+                    continue
+                cand.sources.append(source)
+                cand.fused_score += 1.0 / (RRF_K + rank)
+                score = float(hit.get("score", 0.0))
+                if source == "vector":
+                    cand.vector_score = score
+                else:
+                    cand.keyword_score = score
 
-        for rank, hit in enumerate(vector_hits, start=1):
-            cid = hit.get("chunk_id") or hit.get("vector_id", "")
-            cand = merged.setdefault(
-                cid,
-                Candidate(
-                    chunk_id=cid,
-                    vector_id=hit.get("vector_id", ""),
-                    content=hit.get("content", ""),
-                    heading_path=hit.get("heading_path", ""),
-                    article_no=hit.get("article_no"),
-                    page_no=hit.get("page_no"),
-                    doc_id=hit.get("doc_id", ""),
-                    kb_id=kb_id,
-                ),
-            )
-            cand.vector_score = float(hit.get("score", 0.0))
-            cand.sources.append("vector")
-            vector_rank[cid] = rank
-
-        for rank, hit in enumerate(keyword_hits, start=1):
-            cid = hit["chunk_id"]
-            cand = merged.setdefault(
-                cid,
-                Candidate(
-                    chunk_id=cid,
-                    vector_id=hit.get("vector_id", ""),
-                    content=hit.get("content", ""),
-                    heading_path=hit.get("heading_path", ""),
-                    article_no=hit.get("article_no"),
-                    page_no=hit.get("page_no"),
-                    doc_id=hit.get("doc_id", ""),
-                    kb_id=kb_id,
-                ),
-            )
-            cand.keyword_score = hit["score"]
-            if "keyword" not in cand.sources:
-                cand.sources.append("keyword")
-            keyword_rank[cid] = rank
-
-        # RRF 融合
-        for cid, cand in merged.items():
-            score = 0.0
-            if cid in vector_rank:
-                score += 1.0 / (RRF_K + vector_rank[cid])
-            if cid in keyword_rank:
-                score += 1.0 / (RRF_K + keyword_rank[cid])
-            cand.fused_score = score
-
-        ranked = sorted(merged.values(), key=lambda c: c.fused_score, reverse=True)
-        return ranked[:top_k]
+        return sorted(merged.values(), key=lambda c: c.fused_score, reverse=True)[:top_k]
 
     # ---------------- 向量一路 ----------------
     def _vector_search(self, query: str, kb_id: str, limit: int) -> list[dict]:
@@ -180,9 +200,11 @@ class HybridRetriever:
         降级路径只覆盖前 scan_limit 条（默认 2000），在 58k 块的库上仅占 3.4%，
         是保可用性的兜底而非等价替代 —— 索引建好后这条路径不该再被走到。
         """
-        hits = keyword_index.search(query, kb_id, limit)
+        hits = keyword_index.search(query, kb_id, max(limit, min(200, limit * 5)))
         if hits is not None:
-            return hits
+            return bm25(query, hits, limit) or hits[:limit]
+        if kb_id.startswith("kb_snapshot_"):
+            raise RuntimeError("法规快照需要 MySQL 全文索引，请检查 /healthz 的 keyword_index")
         return self._keyword_search_scroll(query, kb_id, limit, scan_limit)
 
     def _keyword_search_scroll(
@@ -192,49 +214,7 @@ class HybridRetriever:
         docs = vector_store.scroll_by_kb(kb_id, limit=scan_limit)
         if not docs:
             return []
-        q_tokens = _tokenize(query)
-        if not q_tokens:
-            return []
-
-        doc_tokens = [_tokenize(d.get("content", "")) for d in docs]
-        doc_len = [len(t) or 1 for t in doc_tokens]
-        avg_len = sum(doc_len) / len(doc_len)
-        df: Counter[str] = Counter()
-        for tokens in doc_tokens:
-            for tok in set(tokens):
-                df[tok] += 1
-        n_docs = len(docs)
-        k1, b = 1.5, 0.75
-
-        scored: list[tuple[float, dict]] = []
-        for doc, tokens, dl in zip(docs, doc_tokens, doc_len, strict=False):
-            tf = Counter(tokens)
-            score = 0.0
-            for tok in q_tokens:
-                if tok not in tf:
-                    continue
-                idf = math.log(1 + (n_docs - df[tok] + 0.5) / (df[tok] + 0.5))
-                denom = tf[tok] + k1 * (1 - b + b * dl / avg_len)
-                score += idf * (tf[tok] * (k1 + 1)) / denom
-            if score > 0:
-                scored.append((score, doc))
-
-        scored.sort(key=lambda x: x[0], reverse=True)
-        out: list[dict] = []
-        for score, doc in scored[:limit]:
-            out.append(
-                {
-                    "chunk_id": doc.get("chunk_id", ""),
-                    "vector_id": doc.get("vector_id", ""),
-                    "content": doc.get("content", ""),
-                    "heading_path": doc.get("heading_path", ""),
-                    "article_no": doc.get("article_no"),
-                    "page_no": doc.get("page_no"),
-                    "doc_id": doc.get("doc_id", ""),
-                    "score": score,
-                }
-            )
-        return out
+        return bm25(query, docs, limit)
 
 
 retriever = HybridRetriever()

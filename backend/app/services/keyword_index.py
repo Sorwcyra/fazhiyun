@@ -1,4 +1,4 @@
-"""关键词检索：由 MySQL 全文索引（ngram 分词）承担全库 BM25 召回。
+"""关键词检索：由 MySQL 全文索引（ngram 分词）负责全库初筛，候选交给 BM25 重排。
 
 ## 为什么换掉原来的实现
 
@@ -60,7 +60,7 @@ _SQL_SEARCH = text(
     WHERE kb_id = :kb
       AND status = 'active'
       AND MATCH(content) AGAINST(:q IN NATURAL LANGUAGE MODE)
-    ORDER BY score DESC
+    ORDER BY score DESC, id
     LIMIT :lim
     """
 )
