@@ -8,7 +8,6 @@ Windows 运行前后端。CentOS 运行 MySQL、Redis、Qdrant、MinIO、OpenVik
 
 ```bash
 cd /opt/fazhiyun
-bash deploy/centos/show-demo.sh
 docker compose -p fzy -f docker-compose.yml -f deploy/centos/compose.yaml -f deploy/centos/memory.yaml --profile law-model ps
 ```
 
@@ -30,4 +29,4 @@ docker compose -f docker-compose.yml -f deploy/centos/compose.yaml --profile mem
 
 Windows 根目录 .env 将 DATABASE_URL、REDIS_URL、QDRANT_URL 和 MINIO_ENDPOINT 指向虚拟机对应服务。OPENVIKING_URL 填 http://虚拟机地址:1933，MEMORY_EMBEDDING_URL 填 http://虚拟机地址:18080/v1，MEMORY_EMBEDDING_MODEL 填 BAAI/bge-small-zh-v1.5。法条向量库的模型和向量维度必须与导入时一致，不要把 512 维记忆模型直接替换到 1024 维法条集合。
 
-启动 Windows 后端后，在 backend 目录运行 python -m scripts.demo_memory 验证连接。详见[现场演示与调试](../../法智云现场演示与调试.md)。
+启动 Windows 后端后检查 /healthz，登录后通过个人记忆页面验证读写。

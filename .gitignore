@@ -55,3 +55,10 @@ deploy/centos/.memory.env
 coverage.xml
 htmlcov/
 pytest-report.*
+
+# 个人演示与调试材料
+/*演示*.md
+/*讲稿*.md
+/*演示*.code-workspace
+/backend/scripts/demo_memory.py
+/deploy/centos/show-demo.sh

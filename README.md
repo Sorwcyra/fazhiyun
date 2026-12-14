@@ -13,7 +13,7 @@
 
 ---
 
-[五类法规原始快照](corpus/README.md) · [现场演示与调试](法智云现场演示与调试.md) · [双机部署](deploy/centos/README.md)
+[五类法规原始快照](corpus/README.md) · [双机部署](deploy/centos/README.md)
 
 ## 1. 技术栈
 
