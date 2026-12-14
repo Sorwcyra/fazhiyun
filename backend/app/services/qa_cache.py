@@ -58,6 +58,10 @@ def _cache_key(
     """
     raw = "|".join(
         [
+            "article-retrieval-v5-public-only",
+            settings.qdrant_collection,
+            settings.embedding_model,
+            settings.reranker_model if settings.reranker_enabled else "disabled",
             normalize_question(question),
             model_tag or "",
             str(top_n or settings.retrieval_top_n),
