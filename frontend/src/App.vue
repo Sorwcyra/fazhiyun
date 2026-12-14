@@ -41,6 +41,7 @@
             <div class="text-[11px] text-muted-foreground">{{ roleLabel }}</div>
           </div>
         </div>
+        <PasswordDialog />
         <button class="nav-item w-full" @click="logout">
           <LogOut class="h-4 w-4 shrink-0" :stroke-width="1.9" />
           <span>退出登录</span>
@@ -71,6 +72,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Activity, Blocks, Cpu, FileUp, Library, LogOut, MessagesSquare, Scale, Users } from 'lucide-vue-next'
 import { auth } from './store'
+import PasswordDialog from './views/PasswordDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
