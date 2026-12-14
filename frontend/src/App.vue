@@ -103,7 +103,7 @@ const pageTitle = computed(() => TITLES[route.path] || '法智云')
 
 const roleLabel = computed(
   () =>
-    ({ user: '普通用户', kb_admin: '知识管理员', sys_admin: '系统管理员', auditor: '审计员' })[
+    ({ user: '普通用户', sys_admin: '系统管理员' })[
       auth.user?.role
     ] || '',
 )

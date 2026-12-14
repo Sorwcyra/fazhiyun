@@ -50,7 +50,7 @@ def get_authorized_kb(kb_id: str, user: User, db: Session) -> KnowledgeBase:
         raise not_found("知识库")
     if kb.visibility == "shared":
         return kb
-    if kb.owner_id == user.id or user.role in (Role.KB_ADMIN, Role.SYS_ADMIN):
+    if kb.owner_id == user.id or user.role == Role.SYS_ADMIN:
         return kb
     raise forbidden("无权访问该知识库")
 
@@ -60,6 +60,6 @@ def get_manageable_kb(kb_id: str, user: User, db: Session) -> KnowledgeBase:
     kb = db.get(KnowledgeBase, kb_id)
     if not kb:
         raise not_found("知识库")
-    if kb.owner_id == user.id or user.role in (Role.KB_ADMIN, Role.SYS_ADMIN):
+    if kb.owner_id == user.id or user.role == Role.SYS_ADMIN:
         return kb
     raise forbidden("无权管理该知识库")

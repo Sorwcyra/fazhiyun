@@ -5,11 +5,9 @@ from __future__ import annotations
 
 class Role:
     USER = "user"  # 普通用户
-    KB_ADMIN = "kb_admin"  # 知识管理员
     SYS_ADMIN = "sys_admin"  # 系统管理员
-    AUDITOR = "auditor"  # 审计员
 
-    ALL = {USER, KB_ADMIN, SYS_ADMIN, AUDITOR}
+    ALL = {USER, SYS_ADMIN}
 
 
 class DocumentStatus:

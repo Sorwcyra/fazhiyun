@@ -28,7 +28,7 @@ def list_kbs(user: User = Depends(get_current_user), db: Session = Depends(get_d
         for kb in rows
         if kb.visibility == "shared"
         or kb.owner_id == user.id
-        or user.role in (Role.KB_ADMIN, Role.SYS_ADMIN)
+        or user.role == Role.SYS_ADMIN
     ]
     return [KnowledgeBaseOut.model_validate(kb) for kb in visible]
 

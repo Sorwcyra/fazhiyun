@@ -46,7 +46,18 @@ class User(Base, TimestampMixin):
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     display_name: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     password_hash: Mapped[str] = mapped_column(String(128), nullable=False)
-    role: Mapped[str] = mapped_column(String(20), default=Role.USER, nullable=False)
+
+    @property
+    def role(self) -> str:
+        return Role.SYS_ADMIN if self._role == Role.SYS_ADMIN else Role.USER
+
+    @role.setter
+    def role(self, value: str) -> None:
+        if value not in Role.ALL:
+            raise ValueError("非法角色")
+        self._role = value
+
+    _role: Mapped[str] = mapped_column("role", String(20), default=Role.USER, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="active", nullable=False)
 
 
