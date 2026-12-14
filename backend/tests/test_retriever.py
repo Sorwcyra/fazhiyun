@@ -77,3 +77,20 @@ def test_is_local_url_detection():
     assert is_local_url("http://0.0.0.0:8000/v1")
     assert not is_local_url("https://api.siliconflow.cn/v1")
     assert not is_local_url("")
+
+
+def test_fuse_counts_each_source_once_and_skips_missing_ids():
+    hit = {"chunk_id": "a", "content": "法条", "score": 0.8}
+    result = HybridRetriever._fuse("kb", [hit, hit, {}], [dict(hit, score=9)], 5)
+    assert len(result) == 1
+    assert result[0].sources == ["vector", "keyword"]
+    assert result[0].fused_score == 2 / (retriever_mod.RRF_K + 1)
+    assert (result[0].vector_score, result[0].keyword_score) == (0.8, 9)
+
+def test_snapshot_uses_full_text_without_embedding(monkeypatch):
+    monkeypatch.setattr(retriever_mod, "exact_article", lambda *a: None)
+    monkeypatch.setattr(HybridRetriever, "_vector_search", lambda *a: 1 / 0)
+    monkeypatch.setattr(retriever_mod.keyword_index, "search",
+                        lambda *a: [dict(chunk_id="a", content="工资", vector_id="", score=3.0)])
+    hits = HybridRetriever().retrieve("工资", "kb_snapshot_national_11be732f")
+    assert hits[0].sources == ["keyword"]

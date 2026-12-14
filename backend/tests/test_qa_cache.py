@@ -94,3 +94,12 @@ def test_cache_disabled_by_settings(monkeypatch, fake):
     assert qa_cache.lookup("kb1", "问题A", "m1") is None
     qa_cache.store("kb1", "问题A", "m1", "答案", [])
     assert fake.store == {}                            # 什么也没写
+
+
+def test_cache_separates_retrieval_models(monkeypatch):
+    args = ("kb", 1, "问题", "model", 5, 0.15)
+    monkeypatch.setattr(qa_cache.settings, "reranker_enabled", True)
+    for field in ("qdrant_collection", "embedding_model", "reranker_model"):
+        previous = qa_cache._cache_key(*args)
+        monkeypatch.setattr(qa_cache.settings, field, "changed")
+        assert previous != qa_cache._cache_key(*args)

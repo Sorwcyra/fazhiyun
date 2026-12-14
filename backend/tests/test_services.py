@@ -117,3 +117,22 @@ def test_is_degenerate_blocks_runaway_output():
     assert is_degenerate("应当加大长江流域生态环境保护和修复的财政投入" * 8)
     # 空输入
     assert not is_degenerate("")
+
+
+def test_chunk_groups_preserve_order_and_metadata():
+    from app.services.parser import ParsedBlock, ParsedDocument
+    from app.services.legal_articles import join_parts
+
+    blocks = [
+        ParsedBlock("前言"),
+        ParsedBlock("第一条 " + "正文。" * 150, "第一章", 2, "第一条"),
+        ParsedBlock("补充说明", page_no=3),
+        ParsedBlock("第二条 短条文", "第一章", 4, "第二条"),
+    ]
+    chunks = chunker.chunk(ParsedDocument(blocks=blocks, quality="degraded"))
+    assert [c.seq for c in chunks] == list(range(len(chunks)))
+    assert chunks[0].text == "前言" and chunks[-1].text == blocks[-1].text
+    children = chunks[1:-1]
+    assert all(c.page_no == 2 and c.heading_path == "第一章" for c in children)
+    assert all(c.quality == "degraded" for c in chunks)
+    assert join_parts([c.text for c in children]) == blocks[1].text + "\n补充说明"

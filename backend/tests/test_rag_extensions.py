@@ -80,3 +80,16 @@ def test_needs_rewrite_only_for_contextual_followups():
     # 没有历史时从不改写
     assert needs_rewrite("那它呢", []) is False
     assert needs_rewrite("那它呢", None) is False
+
+
+def test_retrieval_event_distinguishes_cache_from_live_results():
+    from app.services.rag import _retrieval_event
+
+    cached = _retrieval_event([], cached=True)
+    assert cached["data"] == {
+        "cached": True, "candidates": 0, "reranked": 0, "passed": 0, "items": []
+    }
+    hit = Candidate("id", "vid", "正文")
+    assert _retrieval_event([hit], 10, 3)["data"] == {
+        "cached": False, "candidates": 10, "reranked": 3, "passed": 1, "items": [hit.to_dict()]
+    }
