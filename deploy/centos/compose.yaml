@@ -4,6 +4,19 @@ services:
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
 
+  retrieval-models:
+    build:
+      context: ./deploy/centos/retrieval
+    restart: unless-stopped
+    ports:
+      - "${FZY_BIND_IP}:18080:8080"
+    environment:
+      HF_HOME: /models/huggingface
+      FASTEMBED_CACHE_PATH: /models/fastembed
+      HF_HUB_DISABLE_XET: "1"
+    volumes:
+      - retrieval_models:/models
+
   law-model:
     image: ghcr.io/ggml-org/llama.cpp:server@sha256:e8da32ac2b1806db0afa27c50874d474cd8576437e452da17173991540b4dd41
     profiles: ["law-model"]
@@ -31,3 +44,6 @@ services:
       - "${FZY_BIND_IP}:18081:8080"
     volumes:
       - ./models:/models:ro
+
+volumes:
+  retrieval_models:

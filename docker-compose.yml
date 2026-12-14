@@ -85,7 +85,7 @@ services:
       OPENVIKING_CONF_CONTENT: >-
         {"vlm":{"provider":"openai","api_base":"${OPENVIKING_VLM_URL:-http://host.docker.internal:11435/v1}","model":"${OPENVIKING_VLM_MODEL:-qwen2.5vl:3b}","api_key":"${OPENVIKING_VLM_KEY:-local}"},"server":{"host":"0.0.0.0","port":1933,"auth_mode":"trusted","root_api_key":"${OPENVIKING_API_KEY:-}"},"storage":{"workspace":"/app/.openviking/data"}}
     ports:
-      - "127.0.0.1:1933:1933"
+      - "${OPENVIKING_BIND_IP:-127.0.0.1}:1933:1933"
     volumes:
       - fzy-memory:/app/.openviking
 
